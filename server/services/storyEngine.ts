@@ -1,0 +1,1116 @@
+import { execFile } from 'child_process';
+import fs from 'fs';
+import path from 'path';
+import { promisify } from 'util';
+import { GoogleGenAI } from '@google/genai';
+import { ENV, EXPORTS_DIR, TEMP_DIR } from '../config/env.ts';
+import { newId } from '../config/store.ts';
+import { probeVideoFile, writeSubtitleFiles } from './ffmpeg.ts';
+import { transcribeAudioWithGemini } from './gemini.ts';
+import { runGeminiInteraction } from './geminiRunner.ts';
+import type {
+  LanguageOption,
+  StoryArtStyle,
+  StoryCameraMotion,
+  StoryCharacterPose,
+  StoryScene,
+  StoryVoiceName,
+  StoryVoiceStyle,
+  TranscriptSegment,
+} from '../../src/types.ts';
+
+const VOICE_STYLE_PROMPTS: Record<StoryVoiceStyle, string> = {
+  energetic: 'Energetic, fast-paced, upbeat YouTube Shorts storyteller with crisp diction',
+  dramatic: 'Dramatic, cinematic narrator with expressive pauses and building tension',
+  funny: 'Playful, witty gaming creator tone with comedic timing and lively inflection',
+  calm: 'Warm, soothing, clear bedtime or reflective storyteller voice',
+  suspense: 'Low, mysterious, gripping suspense narrator pulling viewers into the twist',
+  hype_gamer: 'High-energy esports shoutcaster excited about every big gaming clutch and twist',
+  news_anchor: 'Crisp, authoritative breaking-news anchor delivering punchy headlines',
+  whisper_mystery: 'Soft, eerie, close-mic whispered storytelling tone building late-night suspense',
+  motivational: 'Inspiring, confident motivational speaker with warm power and steady rhythm',
+  kids_storybook: 'Cheerful, animated cartoon storybook narrator full of wonder and warmth',
+};
+
+const execFileAsync = promisify(execFile);
+
+// TTS requires v1beta
+const audioAi = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  apiVersion: 'v1beta',
+  httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+});
+
+export async function generate2DStoryboard(params: {
+  prompt: string;
+  language: LanguageOption;
+  artStyle: StoryArtStyle;
+  targetDurationSec: number;
+}): Promise<{ title: string; scenes: StoryScene[] }> {
+  if (!process.env.GEMINI_API_KEY?.trim()) {
+    throw new Error('GEMINI_API_KEY is not configured in server environment (Settings > Secrets).');
+  }
+
+  const targetSec = Math.max(15, Math.min(90, Math.round(params.targetDurationSec)));
+  const sceneCount = targetSec <= 20 ? 3 : targetSec <= 35 ? 4 : targetSec <= 50 ? 5 : targetSec <= 68 ? 6 : 7;
+  const perScene = Math.max(4, Math.round(targetSec / sceneCount));
+
+  const langRule =
+    params.language === 'hindi'
+      ? 'Write narration and captions in natural spoken Hindi (Devanagari or crisp Hinglish). Do NOT translate into English.'
+      : params.language === 'hinglish'
+      ? 'Write narration and captions in catchy natural Hinglish (Hindi + English mix).'
+      : 'Write crisp, engaging narration and short punchy captions in English.';
+
+  const { interaction: res } = await runGeminiInteraction({
+    system_instruction:
+      'You are an expert 2D animated YouTube Shorts storyboard writer. ' +
+      'Create gripping, fast-paced short stories under 60 seconds with a strong opening hook in Scene 1 and a satisfying twist or takeaway in the final scene. ' +
+      langRule,
+    input:
+      `Story idea: "${params.prompt}"\n` +
+      `Visual style: ${params.artStyle}. Target total duration: ${targetSec}s across EXACTLY ${sceneCount} scenes (~${perScene}s each).\n` +
+      `Choose valid backgroundType (city|forest|room|highway|rooftop|arcade), characterPose (standing|running|surprised|talking|celebrating|sneaking), cameraMotion (zoom_in|zoom_out|pan_left|pan_right), and vivid hex primaryColor/accentColor pairs matching the mood.`,
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          scenes: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                narration: { type: 'string' },
+                caption: { type: 'string' },
+                visualDescription: { type: 'string' },
+                backgroundType: {
+                  type: 'string',
+                  enum: ['city', 'forest', 'room', 'highway', 'rooftop', 'arcade'],
+                },
+                characterPose: {
+                  type: 'string',
+                  enum: ['standing', 'running', 'surprised', 'talking', 'celebrating', 'sneaking'],
+                },
+                cameraMotion: {
+                  type: 'string',
+                  enum: ['zoom_in', 'zoom_out', 'pan_left', 'pan_right'],
+                },
+                primaryColor: { type: 'string' },
+                accentColor: { type: 'string' },
+                durationSec: { type: 'number' },
+              },
+              required: [
+                'narration',
+                'caption',
+                'visualDescription',
+                'backgroundType',
+                'characterPose',
+                'cameraMotion',
+                'primaryColor',
+                'accentColor',
+                'durationSec',
+              ],
+            },
+          },
+        },
+        required: ['title', 'scenes'],
+      },
+    },
+    thinking_level: 'low',
+  });
+
+  const parsed = JSON.parse(res.output_text?.trim() || '{}') as {
+    title?: string;
+    scenes?: Array<Partial<StoryScene>>;
+  };
+  const rawScenes = Array.isArray(parsed.scenes) ? parsed.scenes : [];
+  if (rawScenes.length === 0) {
+    throw new Error('Storyboard generator returned no scenes. Please try a clearer prompt.');
+  }
+
+  let total = 0;
+  const scenes: StoryScene[] = rawScenes.slice(0, 8).map((s, idx) => {
+    const dur = Math.max(3, Math.min(18, Math.round(Number(s.durationSec || perScene))));
+    const clampedDur = total + dur > 90 ? Math.max(3, 90 - total) : dur;
+    total += clampedDur;
+    return {
+      id: newId('sc'),
+      sceneNumber: idx + 1,
+      narration: String(s.narration || '').trim(),
+      caption: String(s.caption || '').trim().slice(0, 90),
+      visualDescription: String(s.visualDescription || '').trim(),
+      backgroundType: (s.backgroundType as StoryScene['backgroundType']) || 'city',
+      characterPose: (s.characterPose as StoryCharacterPose) || 'talking',
+      cameraMotion: (s.cameraMotion as StoryCameraMotion) || 'zoom_in',
+      primaryColor: /^#[0-9a-f]{6}$/i.test(String(s.primaryColor || '')) ? String(s.primaryColor) : '#1E1B4B',
+      accentColor: /^#[0-9a-f]{6}$/i.test(String(s.accentColor || '')) ? String(s.accentColor) : '#8B5CF6',
+      durationSec: clampedDur,
+    };
+  });
+
+  return {
+    title: String(parsed.title || params.prompt.slice(0, 60)).slice(0, 100),
+    scenes,
+  };
+}
+
+function getLanguageRule(language: LanguageOption): string {
+  if (language === 'hindi') {
+    return 'Write narration and captions in natural spoken Hindi (Devanagari or crisp Hinglish). Do NOT translate into English.';
+  }
+  if (language === 'hinglish') {
+    return 'Write narration and captions in catchy natural Hinglish (Hindi + English mix).';
+  }
+  return 'Write crisp, engaging narration and short punchy captions in English.';
+}
+
+async function prepareCompactImageBase64(imagePath: string, mimeType: string): Promise<{
+  data: string;
+  mimeType: string;
+}> {
+  const stat = fs.statSync(imagePath);
+  const safeMime =
+    mimeType === 'image/png' || mimeType === 'image/webp' || mimeType === 'image/jpeg'
+      ? mimeType
+      : 'image/jpeg';
+
+  if (stat.size <= 1.2 * 1024 * 1024) {
+    return { data: fs.readFileSync(imagePath).toString('base64'), mimeType: safeMime };
+  }
+
+  const tmpOut = path.join(TEMP_DIR, `vis_${newId('img')}.jpg`);
+  try {
+    await execFileAsync(
+      ENV.FFMPEG_PATH,
+      ['-y', '-i', imagePath, '-vf', "scale='min(1024,iw)':-2", '-q:v', '4', tmpOut],
+      { timeout: 30000 }
+    );
+    return { data: fs.readFileSync(tmpOut).toString('base64'), mimeType: 'image/jpeg' };
+  } catch {
+    return { data: fs.readFileSync(imagePath).toString('base64'), mimeType: safeMime };
+  } finally {
+    if (fs.existsSync(tmpOut)) {
+      try {
+        fs.unlinkSync(tmpOut);
+      } catch {
+        // Ignore temp cleanup
+      }
+    }
+  }
+}
+
+export async function generateStoryboardFromImages(params: {
+  images: Array<{ path: string; mimeType: string; filename: string }>;
+  language: LanguageOption;
+  artStyle: StoryArtStyle;
+  userHint?: string;
+}): Promise<{ title: string; scenes: StoryScene[] }> {
+  if (!process.env.GEMINI_API_KEY?.trim()) {
+    throw new Error('GEMINI_API_KEY is not configured in server environment (Settings > Secrets).');
+  }
+  if (params.images.length === 0) {
+    throw new Error('Upload at least one image.');
+  }
+
+  const count = Math.min(12, params.images.length);
+  const targetImages = params.images.slice(0, count);
+  const totalBudget = Math.min(60, Math.max(12, count * 6));
+  const perScene = Math.max(3, Math.round(totalBudget / count));
+
+  const contentBlocks: Array<
+    | { type: 'image'; mime_type: string; data: string }
+    | { type: 'text'; text: string }
+  > = [];
+
+  for (let i = 0; i < targetImages.length; i++) {
+    const compact = await prepareCompactImageBase64(targetImages[i].path, targetImages[i].mimeType);
+    contentBlocks.push({
+      type: 'text',
+      text: `Image ${i + 1} (${targetImages[i].filename}):`,
+    });
+    contentBlocks.push({
+      type: 'image',
+      mime_type: compact.mimeType,
+      data: compact.data,
+    });
+  }
+
+  const hintLine = params.userHint?.trim()
+    ? `Creator story hint / theme: "${params.userHint.trim()}".\n`
+    : '';
+
+  contentBlocks.push({
+    type: 'text',
+    text:
+      `${hintLine}Look closely at ALL ${count} images in exact order (Image 1 to Image ${count}). ` +
+      `Weave them into one cohesive, engaging short story video (~${perScene}s per image, max 60s total). ` +
+      `Return EXACTLY ${count} scenes in the same order as the images, each with:\n` +
+      `- narration: natural spoken voiceover describing what happens in that image and moving the story forward (1-2 short punchy sentences)\n` +
+      `- caption: short on-screen subtitle (max 85 chars)\n` +
+      `- visualDescription: brief summary of what is visible in that image\n` +
+      `- cameraMotion: zoom_in | zoom_out | pan_left | pan_right\n` +
+      `- primaryColor & accentColor: matching hex colors\n` +
+      `- durationSec: seconds to show that image (3-10)`,
+  });
+
+  const { interaction: res } = await runGeminiInteraction({
+    system_instruction:
+      'You are an expert short-form story director. Turn a sequence of user-provided images into a gripping narrated story video. ' +
+      'Make Scene 1 a strong hook, connect every image smoothly, and end with a satisfying punchline or twist. ' +
+      getLanguageRule(params.language),
+    input: contentBlocks,
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          scenes: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                narration: { type: 'string' },
+                caption: { type: 'string' },
+                visualDescription: { type: 'string' },
+                cameraMotion: {
+                  type: 'string',
+                  enum: ['zoom_in', 'zoom_out', 'pan_left', 'pan_right'],
+                },
+                primaryColor: { type: 'string' },
+                accentColor: { type: 'string' },
+                durationSec: { type: 'number' },
+              },
+              required: [
+                'narration',
+                'caption',
+                'visualDescription',
+                'cameraMotion',
+                'primaryColor',
+                'accentColor',
+                'durationSec',
+              ],
+            },
+          },
+        },
+        required: ['title', 'scenes'],
+      },
+    },
+    thinking_level: 'low',
+  });
+
+  const parsed = JSON.parse(res.output_text?.trim() || '{}') as {
+    title?: string;
+    scenes?: Array<Partial<StoryScene>>;
+  };
+  const rawScenes = Array.isArray(parsed.scenes) ? parsed.scenes : [];
+  const motions: StoryCameraMotion[] = ['zoom_in', 'pan_right', 'zoom_out', 'pan_left'];
+
+  const scenes: StoryScene[] = targetImages.map((img, idx) => {
+    const s = rawScenes[idx] ?? {};
+    const dur = Math.max(3, Math.min(12, Math.round(Number(s.durationSec || perScene))));
+    return {
+      id: newId('sc'),
+      sceneNumber: idx + 1,
+      narration: String(s.narration || '').trim() || `Scene ${idx + 1}.`,
+      caption: String(s.caption || s.narration || '').trim().slice(0, 90),
+      visualDescription: String(s.visualDescription || img.filename).trim(),
+      backgroundType: 'city',
+      characterPose: 'talking',
+      cameraMotion: (s.cameraMotion as StoryCameraMotion) || motions[idx % motions.length],
+      primaryColor: /^#[0-9a-f]{6}$/i.test(String(s.primaryColor || '')) ? String(s.primaryColor) : '#1E1B4B',
+      accentColor: /^#[0-9a-f]{6}$/i.test(String(s.accentColor || '')) ? String(s.accentColor) : '#8B5CF6',
+      durationSec: dur,
+    };
+  });
+
+  return {
+    title: String(parsed.title || params.userHint?.trim() || 'Image Story Video').slice(0, 100),
+    scenes,
+  };
+}
+
+export async function generateStoryboardFromAudio(params: {
+  audioPath: string;
+  language: LanguageOption;
+  artStyle: StoryArtStyle;
+  userHint?: string;
+}): Promise<{
+  title: string;
+  transcript: string;
+  audioDurationSec: number;
+  scenes: StoryScene[];
+}> {
+  if (!process.env.GEMINI_API_KEY?.trim()) {
+    throw new Error('GEMINI_API_KEY is not configured in server environment (Settings > Secrets).');
+  }
+
+  const probe = await probeVideoFile(params.audioPath);
+  const audioDurationSec = probe.durationSec > 0 ? Math.min(120, probe.durationSec) : 20;
+  const sceneCount = Math.max(2, Math.min(8, Math.round(audioDurationSec / 6)));
+  const perScene = Math.max(3, Number((audioDurationSec / sceneCount).toFixed(1)));
+
+  // Convert uploaded audio to a small mono MP3 for reliable transcription
+  const tmpMp3 = path.join(TEMP_DIR, `aud_${newId('tr')}.mp3`);
+  let transcript = '';
+  try {
+    await execFileAsync(
+      ENV.FFMPEG_PATH,
+      [
+        '-y',
+        '-i',
+        params.audioPath,
+        '-t',
+        '120',
+        '-vn',
+        '-ac',
+        '1',
+        '-ar',
+        '16000',
+        '-b:a',
+        '48k',
+        tmpMp3,
+      ],
+      { timeout: 60000 }
+    );
+    const audioBase64 = fs.readFileSync(tmpMp3).toString('base64');
+    transcript = await transcribeAudioWithGemini(audioBase64, 'audio/mp3', params.language);
+  } catch (err) {
+    console.warn('Audio transcription warning (continuing with audio metadata):', err);
+  } finally {
+    if (fs.existsSync(tmpMp3)) {
+      try {
+        fs.unlinkSync(tmpMp3);
+      } catch {
+        // Ignore temp cleanup
+      }
+    }
+  }
+
+  const hintLine = params.userHint?.trim()
+    ? `Creator theme / visual direction: "${params.userHint.trim()}".\n`
+    : '';
+  const transcriptBlock = transcript.trim()
+    ? `Transcribed audio (${audioDurationSec.toFixed(1)}s):\n"""${transcript.trim()}"""\n`
+    : `Audio has no clear spoken words (instrumental / music track, ${audioDurationSec.toFixed(1)}s).\n`;
+
+  const { interaction: res } = await runGeminiInteraction({
+    system_instruction:
+      'You are an expert 2D animated story director. Break the user audio into a visually rich sequence of 2D scenes ' +
+      'that match the story beat-by-beat and span the exact audio duration. ' +
+      getLanguageRule(params.language),
+    input:
+      `${hintLine}${transcriptBlock}` +
+      `Visual art style: ${params.artStyle}. Split into EXACTLY ${sceneCount} scenes whose durationSec sum to ~${audioDurationSec.toFixed(1)}s (~${perScene}s each).\n` +
+      `For each scene choose valid backgroundType (city|forest|room|highway|rooftop|arcade), characterPose (standing|running|surprised|talking|celebrating|sneaking), cameraMotion (zoom_in|zoom_out|pan_left|pan_right), vivid hex primaryColor/accentColor, short punchy caption, narration matching that beat of the transcript, and a detailed visualDescription suitable for generating 2D artwork.`,
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          scenes: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                narration: { type: 'string' },
+                caption: { type: 'string' },
+                visualDescription: { type: 'string' },
+                backgroundType: {
+                  type: 'string',
+                  enum: ['city', 'forest', 'room', 'highway', 'rooftop', 'arcade'],
+                },
+                characterPose: {
+                  type: 'string',
+                  enum: ['standing', 'running', 'surprised', 'talking', 'celebrating', 'sneaking'],
+                },
+                cameraMotion: {
+                  type: 'string',
+                  enum: ['zoom_in', 'zoom_out', 'pan_left', 'pan_right'],
+                },
+                primaryColor: { type: 'string' },
+                accentColor: { type: 'string' },
+                durationSec: { type: 'number' },
+              },
+              required: [
+                'narration',
+                'caption',
+                'visualDescription',
+                'backgroundType',
+                'characterPose',
+                'cameraMotion',
+                'primaryColor',
+                'accentColor',
+                'durationSec',
+              ],
+            },
+          },
+        },
+        required: ['title', 'scenes'],
+      },
+    },
+    thinking_level: 'low',
+  });
+
+  const parsed = JSON.parse(res.output_text?.trim() || '{}') as {
+    title?: string;
+    scenes?: Array<Partial<StoryScene>>;
+  };
+  const rawScenes = Array.isArray(parsed.scenes) ? parsed.scenes : [];
+  if (rawScenes.length === 0) {
+    throw new Error('Could not plan scenes from that audio file. Try adding a short theme hint.');
+  }
+
+  const motions: StoryCameraMotion[] = ['zoom_in', 'pan_right', 'zoom_out', 'pan_left'];
+  const scenes: StoryScene[] = rawScenes.slice(0, 8).map((s, idx) => ({
+    id: newId('sc'),
+    sceneNumber: idx + 1,
+    narration: String(s.narration || '').trim(),
+    caption: String(s.caption || '').trim().slice(0, 90),
+    visualDescription: String(s.visualDescription || s.caption || '').trim(),
+    backgroundType: (s.backgroundType as StoryScene['backgroundType']) || 'city',
+    characterPose: (s.characterPose as StoryCharacterPose) || 'talking',
+    cameraMotion: (s.cameraMotion as StoryCameraMotion) || motions[idx % motions.length],
+    primaryColor: /^#[0-9a-f]{6}$/i.test(String(s.primaryColor || '')) ? String(s.primaryColor) : '#1E1B4B',
+    accentColor: /^#[0-9a-f]{6}$/i.test(String(s.accentColor || '')) ? String(s.accentColor) : '#8B5CF6',
+    durationSec: Math.max(2, Math.min(30, Number(s.durationSec || perScene))),
+  }));
+
+  return {
+    title: String(parsed.title || params.userHint?.trim() || 'Audio Story Video').slice(0, 100),
+    transcript: transcript.trim(),
+    audioDurationSec: Number(audioDurationSec.toFixed(1)),
+    scenes,
+  };
+}
+
+export async function previewStoryVoice(params: {
+  text: string;
+  voice: StoryVoiceName;
+  voiceStyle: StoryVoiceStyle;
+  language: LanguageOption;
+}): Promise<{ audioBase64: string; mimeType: 'audio/wav'; voice: string }> {
+  if (!process.env.GEMINI_API_KEY?.trim()) {
+    throw new Error('GEMINI_API_KEY is not configured in server environment (Settings > Secrets).');
+  }
+  const clean = params.text.trim().slice(0, 450);
+  if (!clean) {
+    throw new Error('Enter narration text to preview the voice.');
+  }
+  const langTag = params.language === 'hindi' || params.language === 'hinglish' ? 'hi-IN' : 'en-US';
+  const styleDesc = VOICE_STYLE_PROMPTS[params.voiceStyle] || VOICE_STYLE_PROMPTS.energetic;
+
+  const interaction = await audioAi.interactions.create({
+    model: 'gemini-3.8-flash-lite-tts',
+    input: [
+      {
+        type: 'text',
+        text: clean,
+        annotations: [
+          {
+            type: 'speech_metadata',
+            style: styleDesc,
+          },
+        ],
+      },
+    ],
+    response_format: { type: 'audio' },
+    generation_config: {
+      speech_config: [{ language: langTag, voice: params.voice }],
+    },
+    store: false,
+  });
+
+  const audioData = interaction.output_audio?.data;
+  if (!audioData) {
+    throw new Error('TTS returned no audio data. Try a shorter line or different voice.');
+  }
+  return { audioBase64: audioData, mimeType: 'audio/wav', voice: params.voice };
+}
+
+async function synthesizeSceneWav(
+  text: string,
+  voice: StoryVoiceName,
+  voiceStyle: StoryVoiceStyle,
+  language: LanguageOption,
+  outPath: string
+): Promise<{ durationSec: number | null; warning?: string }> {
+  if (!process.env.GEMINI_API_KEY?.trim()) {
+    return { durationSec: null, warning: 'GEMINI_API_KEY is not set for TTS narration.' };
+  }
+  if (!text.trim()) {
+    return { durationSec: null };
+  }
+  const langTag = language === 'hindi' || language === 'hinglish' ? 'hi-IN' : 'en-US';
+  const styleDesc = VOICE_STYLE_PROMPTS[voiceStyle] || VOICE_STYLE_PROMPTS.energetic;
+  try {
+    const interaction = await audioAi.interactions.create({
+      model: 'gemini-3.8-flash-lite-tts',
+      input: [
+        {
+          type: 'text',
+          text: text.trim(),
+          annotations: [
+            {
+              type: 'speech_metadata',
+              style: styleDesc,
+            },
+          ],
+        },
+      ],
+      response_format: { type: 'audio' },
+      generation_config: {
+        speech_config: [{ language: langTag, voice }],
+      },
+      store: false,
+    });
+    const audioData = interaction.output_audio?.data;
+    if (!audioData) {
+      return { durationSec: null, warning: 'Voice synthesis returned empty audio.' };
+    }
+    fs.writeFileSync(outPath, Buffer.from(audioData, 'base64'));
+    const probe = await probeVideoFile(outPath);
+    return { durationSec: probe.durationSec > 0 ? probe.durationSec : null };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn('TTS narration fallback to silent clip segment:', msg);
+    return { durationSec: null, warning: msg };
+  }
+}
+
+function buildZoompanFilter(
+  motion: StoryCameraMotion,
+  frames: number,
+  width: number,
+  height: number
+): string {
+  const f = Math.max(25, frames);
+  switch (motion) {
+    case 'zoom_out':
+      return `zoompan=z='if(lte(zoom,1.0),1.16,max(1.0,zoom-0.0018))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${f}:s=${width}x${height}:fps=25`;
+    case 'pan_left':
+      return `zoompan=z='1.12':x='if(eq(on,1),(iw-iw/zoom),max(0,x-1.6))':y='ih/2-(ih/zoom/2)':d=${f}:s=${width}x${height}:fps=25`;
+    case 'pan_right':
+      return `zoompan=z='1.12':x='min(iw-iw/zoom,x+1.6)':y='ih/2-(ih/zoom/2)':d=${f}:s=${width}x${height}:fps=25`;
+    case 'zoom_in':
+    default:
+      return `zoompan=z='min(zoom+0.0016,1.16)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${f}:s=${width}x${height}:fps=25`;
+  }
+}
+
+export async function render2DStoryVideo(params: {
+  exportId: string;
+  aspectRatio: '9:16' | '16:9';
+  voice: StoryVoiceName;
+  voiceStyle?: StoryVoiceStyle;
+  voiceEnabled?: boolean;
+  language: LanguageOption;
+  scenes: Array<StoryScene & { frameDataUrl: string }>;
+  preset: string;
+}): Promise<{
+  outputPath: string;
+  filename: string;
+  width: number;
+  height: number;
+  totalDurationSec: number;
+  fileSizeBytes: number;
+  srtUrl: string;
+  vttUrl: string;
+  narrationGenerated: boolean;
+  voiceWarnings: string[];
+}> {
+  const width = params.aspectRatio === '9:16' ? 1080 : 1280;
+  const height = params.aspectRatio === '9:16' ? 1920 : 720;
+  const voiceEnabled = params.voiceEnabled !== false;
+  const voiceStyle: StoryVoiceStyle = params.voiceStyle ?? 'energetic';
+  const tempFiles: string[] = [];
+  const segmentPaths: string[] = [];
+  const subtitleSegments: TranscriptSegment[] = [];
+  const voiceWarnings: string[] = [];
+  let cursor = 0;
+  let anyTts = false;
+
+  try {
+    for (let i = 0; i < params.scenes.length; i++) {
+      if (cursor >= 90) break;
+      const sc = params.scenes[i];
+      const base64 = sc.frameDataUrl.replace(/^data:image\/\w+;base64,/, '');
+      const imgPath = path.join(TEMP_DIR, `${params.exportId}_f${i}.png`);
+      fs.writeFileSync(imgPath, Buffer.from(base64, 'base64'));
+      tempFiles.push(imgPath);
+
+      const wavPath = path.join(TEMP_DIR, `${params.exportId}_a${i}.wav`);
+      let ttsDur: number | null = null;
+      if (voiceEnabled) {
+        const tts = await synthesizeSceneWav(sc.narration, params.voice, voiceStyle, params.language, wavPath);
+        ttsDur = tts.durationSec;
+        if (tts.warning) voiceWarnings.push(`Scene ${i + 1}: ${tts.warning}`);
+      }
+      const hasAudio = Boolean(ttsDur && fs.existsSync(wavPath));
+      if (hasAudio) {
+        anyTts = true;
+        tempFiles.push(wavPath);
+      }
+
+      const rawDur = ttsDur ? Math.max(3, ttsDur + 0.35) : Math.max(3, sc.durationSec || 6);
+      const dur = Math.min(rawDur, Math.max(2, 90 - cursor));
+      const frames = Math.round(dur * 25);
+
+      const segPath = path.join(TEMP_DIR, `${params.exportId}_seg${i}.mp4`);
+      tempFiles.push(segPath);
+      const zp = buildZoompanFilter(sc.cameraMotion, frames, width, height);
+
+      const args = hasAudio
+        ? [
+            '-y',
+            '-loop',
+            '1',
+            '-i',
+            imgPath,
+            '-i',
+            wavPath,
+            '-vf',
+            `${zp},format=yuv420p`,
+            '-t',
+            dur.toFixed(2),
+            '-c:v',
+            'libx264',
+            '-preset',
+            params.preset || 'veryfast',
+            '-crf',
+            '23',
+            '-c:a',
+            'aac',
+            '-b:a',
+            '128k',
+            '-ar',
+            '24000',
+            '-ac',
+            '1',
+            '-shortest',
+            segPath,
+          ]
+        : [
+            '-y',
+            '-loop',
+            '1',
+            '-i',
+            imgPath,
+            '-f',
+            'lavfi',
+            '-i',
+            'anullsrc=channel_layout=mono:sample_rate=24000',
+            '-vf',
+            `${zp},format=yuv420p`,
+            '-t',
+            dur.toFixed(2),
+            '-c:v',
+            'libx264',
+            '-preset',
+            params.preset || 'veryfast',
+            '-crf',
+            '23',
+            '-c:a',
+            'aac',
+            '-b:a',
+            '96k',
+            '-shortest',
+            segPath,
+          ];
+
+      await execFileAsync(ENV.FFMPEG_PATH, args, { timeout: 120000 });
+      segmentPaths.push(segPath);
+
+      subtitleSegments.push({
+        start: Number(cursor.toFixed(2)),
+        end: Number((cursor + dur).toFixed(2)),
+        text: sc.caption || sc.narration.slice(0, 80),
+      });
+      cursor += dur;
+    }
+
+    if (segmentPaths.length === 0) {
+      throw new Error('No scenes could be rendered.');
+    }
+
+    const listPath = path.join(TEMP_DIR, `${params.exportId}_list.txt`);
+    tempFiles.push(listPath);
+    fs.writeFileSync(
+      listPath,
+      segmentPaths.map((p) => `file '${p.replace(/'/g, "'\\''")}'`).join('\n'),
+      'utf-8'
+    );
+
+    const subs = writeSubtitleFiles(params.exportId, subtitleSegments);
+    const filename = `${params.exportId}_2d_story_${params.aspectRatio.replace(':', 'x')}.mp4`;
+    const outputPath = path.join(EXPORTS_DIR, filename);
+
+    await execFileAsync(
+      ENV.FFMPEG_PATH,
+      [
+        '-y',
+        '-f',
+        'concat',
+        '-safe',
+        '0',
+        '-i',
+        listPath,
+        '-c:v',
+        'libx264',
+        '-preset',
+        params.preset || 'veryfast',
+        '-crf',
+        '23',
+        '-pix_fmt',
+        'yuv420p',
+        '-movflags',
+        '+faststart',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '128k',
+        '-t',
+        '90',
+        outputPath,
+      ],
+      { timeout: 240000 }
+    );
+
+    const stat = fs.statSync(outputPath);
+    return {
+      outputPath,
+      filename,
+      width,
+      height,
+      totalDurationSec: Number(Math.min(90, cursor).toFixed(2)),
+      fileSizeBytes: stat.size,
+      srtUrl: subs.srtUrl,
+      vttUrl: subs.vttUrl,
+      narrationGenerated: anyTts,
+      voiceWarnings,
+    };
+  } finally {
+    for (const f of tempFiles) {
+      if (fs.existsSync(f)) {
+        try {
+          fs.unlinkSync(f);
+        } catch {
+          // Ignore temp cleanup
+        }
+      }
+    }
+  }
+}
+
+export async function renderCustomMediaVideo(params: {
+  exportId: string;
+  aspectRatio: '9:16' | '16:9';
+  fitMode: 'cover' | 'contain';
+  syncToAudio: boolean;
+  fullAudioPath?: string;
+  slides: Array<{
+    imagePath: string;
+    cameraMotion: StoryCameraMotion;
+    durationSec: number;
+    caption?: string;
+    audioPath?: string;
+  }>;
+  preset: string;
+}): Promise<{
+  outputPath: string;
+  filename: string;
+  width: number;
+  height: number;
+  totalDurationSec: number;
+  fileSizeBytes: number;
+  srtUrl: string;
+  vttUrl: string;
+  hasAudio: boolean;
+}> {
+  if (params.slides.length === 0) {
+    throw new Error('Upload at least one image to create a video.');
+  }
+  const width = params.aspectRatio === '9:16' ? 1080 : 1280;
+  const height = params.aspectRatio === '9:16' ? 1920 : 720;
+  const tempFiles: string[] = [];
+  const segmentPaths: string[] = [];
+  const subtitleSegments: TranscriptSegment[] = [];
+
+  try {
+    let fullAudioDur: number | null = null;
+    if (params.fullAudioPath && fs.existsSync(params.fullAudioPath)) {
+      const probed = await probeVideoFile(params.fullAudioPath);
+      if (probed.durationSec > 0) {
+        fullAudioDur = Math.min(180, probed.durationSec);
+      }
+    }
+
+    const useFullAudio = Boolean(fullAudioDur && params.fullAudioPath);
+    const anyPerSlideAudio = !useFullAudio && params.slides.some((s) => s.audioPath && fs.existsSync(s.audioPath));
+    const perSlideAutoDur =
+      useFullAudio && params.syncToAudio && fullAudioDur
+        ? Math.max(1.5, fullAudioDur / params.slides.length)
+        : null;
+
+    let cursor = 0;
+
+    for (let i = 0; i < params.slides.length; i++) {
+      if (cursor >= 180) break;
+      const slide = params.slides[i];
+
+      let slideAudioDur: number | null = null;
+      const hasOwnAudio = !useFullAudio && Boolean(slide.audioPath && fs.existsSync(slide.audioPath));
+      if (hasOwnAudio && slide.audioPath) {
+        const probed = await probeVideoFile(slide.audioPath);
+        if (probed.durationSec > 0) {
+          slideAudioDur = Math.min(60, probed.durationSec);
+        }
+      }
+
+      const rawDur = perSlideAutoDur
+        ? perSlideAutoDur
+        : slideAudioDur
+        ? Math.max(2, slideAudioDur + 0.15)
+        : Math.max(1.5, Math.min(60, Number(slide.durationSec) || 5));
+      const dur = Math.min(rawDur, Math.max(1, 180 - cursor));
+      const frames = Math.max(25, Math.round(dur * 25));
+
+      const segPath = path.join(TEMP_DIR, `${params.exportId}_cseg${i}.mp4`);
+      tempFiles.push(segPath);
+      const zp = buildZoompanFilter(slide.cameraMotion, frames, width, height);
+
+      // Build fit-mode preprocessing before zoompan so any image ratio looks crisp
+      const filterComplex =
+        params.fitMode === 'contain'
+          ? `[0:v]split=2[bg][fg];` +
+            `[bg]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},boxblur=20:2[bgb];` +
+            `[fg]scale=${width}:${height}:force_original_aspect_ratio=decrease[fgs];` +
+            `[bgb][fgs]overlay=(W-w)/2:(H-h)/2,${zp},format=yuv420p[vout]`
+          : `[0:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},${zp},format=yuv420p[vout]`;
+
+      const args: string[] = ['-y', '-loop', '1', '-i', slide.imagePath];
+      if (hasOwnAudio && slide.audioPath) {
+        args.push(
+          '-i',
+          slide.audioPath,
+          '-filter_complex',
+          filterComplex,
+          '-map',
+          '[vout]',
+          '-map',
+          '1:a:0',
+          '-t',
+          dur.toFixed(2),
+          '-c:v',
+          'libx264',
+          '-preset',
+          params.preset || 'veryfast',
+          '-crf',
+          '23',
+          '-c:a',
+          'aac',
+          '-b:a',
+          '128k',
+          '-ar',
+          '44100',
+          '-ac',
+          '2',
+          '-shortest',
+          segPath
+        );
+      } else {
+        args.push(
+          '-f',
+          'lavfi',
+          '-i',
+          'anullsrc=channel_layout=stereo:sample_rate=44100',
+          '-filter_complex',
+          filterComplex,
+          '-map',
+          '[vout]',
+          '-map',
+          '1:a:0',
+          '-t',
+          dur.toFixed(2),
+          '-c:v',
+          'libx264',
+          '-preset',
+          params.preset || 'veryfast',
+          '-crf',
+          '23',
+          '-c:a',
+          'aac',
+          '-b:a',
+          '96k',
+          '-ar',
+          '44100',
+          '-ac',
+          '2',
+          '-shortest',
+          segPath
+        );
+      }
+
+      await execFileAsync(ENV.FFMPEG_PATH, args, { timeout: 120000 });
+      segmentPaths.push(segPath);
+
+      subtitleSegments.push({
+        start: Number(cursor.toFixed(2)),
+        end: Number((cursor + dur).toFixed(2)),
+        text: (slide.caption || '').trim() || `Slide ${i + 1}`,
+      });
+      cursor += dur;
+    }
+
+    if (segmentPaths.length === 0) {
+      throw new Error('Could not render any slide segments.');
+    }
+
+    const listPath = path.join(TEMP_DIR, `${params.exportId}_clist.txt`);
+    tempFiles.push(listPath);
+    fs.writeFileSync(
+      listPath,
+      segmentPaths.map((p) => `file '${p.replace(/'/g, "'\\''")}'`).join('\n'),
+      'utf-8'
+    );
+
+    const subs = writeSubtitleFiles(params.exportId, subtitleSegments);
+    const filename = `${params.exportId}_custom_story_${params.aspectRatio.replace(':', 'x')}.mp4`;
+    const outputPath = path.join(EXPORTS_DIR, filename);
+
+    if (useFullAudio && params.fullAudioPath) {
+      const concatPath = path.join(TEMP_DIR, `${params.exportId}_ccat.mp4`);
+      tempFiles.push(concatPath);
+
+      await execFileAsync(
+        ENV.FFMPEG_PATH,
+        [
+          '-y',
+          '-f',
+          'concat',
+          '-safe',
+          '0',
+          '-i',
+          listPath,
+          '-c:v',
+          'libx264',
+          '-preset',
+          params.preset || 'veryfast',
+          '-crf',
+          '23',
+          '-pix_fmt',
+          'yuv420p',
+          '-an',
+          concatPath,
+        ],
+        { timeout: 180000 }
+      );
+
+      const finalDur = Math.min(180, Math.max(cursor, fullAudioDur || cursor));
+      await execFileAsync(
+        ENV.FFMPEG_PATH,
+        [
+          '-y',
+          '-i',
+          concatPath,
+          '-i',
+          params.fullAudioPath,
+          '-map',
+          '0:v:0',
+          '-map',
+          '1:a:0',
+          '-c:v',
+          'copy',
+          '-c:a',
+          'aac',
+          '-b:a',
+          '128k',
+          '-ar',
+          '44100',
+          '-ac',
+          '2',
+          '-movflags',
+          '+faststart',
+          '-t',
+          finalDur.toFixed(2),
+          outputPath,
+        ],
+        { timeout: 180000 }
+      );
+
+      const stat = fs.statSync(outputPath);
+      return {
+        outputPath,
+        filename,
+        width,
+        height,
+        totalDurationSec: Number(Math.min(finalDur, fullAudioDur || cursor).toFixed(2)),
+        fileSizeBytes: stat.size,
+        srtUrl: subs.srtUrl,
+        vttUrl: subs.vttUrl,
+        hasAudio: true,
+      };
+    }
+
+    await execFileAsync(
+      ENV.FFMPEG_PATH,
+      [
+        '-y',
+        '-f',
+        'concat',
+        '-safe',
+        '0',
+        '-i',
+        listPath,
+        '-c:v',
+        'libx264',
+        '-preset',
+        params.preset || 'veryfast',
+        '-crf',
+        '23',
+        '-pix_fmt',
+        'yuv420p',
+        '-movflags',
+        '+faststart',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '128k',
+        '-t',
+        '180',
+        outputPath,
+      ],
+      { timeout: 180000 }
+    );
+
+    const stat = fs.statSync(outputPath);
+    return {
+      outputPath,
+      filename,
+      width,
+      height,
+      totalDurationSec: Number(Math.min(180, cursor).toFixed(2)),
+      fileSizeBytes: stat.size,
+      srtUrl: subs.srtUrl,
+      vttUrl: subs.vttUrl,
+      hasAudio: anyPerSlideAudio,
+    };
+  } finally {
+    for (const f of tempFiles) {
+      if (fs.existsSync(f)) {
+        try {
+          fs.unlinkSync(f);
+        } catch {
+          // Ignore temp cleanup
+        }
+      }
+    }
+  }
+}
+

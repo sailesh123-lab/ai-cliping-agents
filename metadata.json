@@ -1,0 +1,6 @@
+{
+  "name": "AI Clip Studio",
+  "description": "Broadcast-grade AI video research, highlight discovery, 9:16 vertical clip editing, and YouTube publishing studio with a live Node/Gemini workspace plus complete Python FastAPI, SQLite/Supabase, and Tauri 2 desktop source code.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

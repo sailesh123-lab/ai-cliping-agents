@@ -1,0 +1,33 @@
+# Core API & Validation
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+pydantic==2.10.4
+pydantic-settings==2.7.1
+python-multipart==0.0.20
+python-dotenv==1.0.1
+httpx==0.28.1
+
+# Database (SQLite local + Supabase PostgreSQL cloud)
+sqlalchemy==2.0.36
+supabase==2.11.0
+
+# AI & Computer Vision (CPU-friendly defaults for Intel i5 / 16 GB RAM)
+# Note: install PyTorch CPU wheel first on Windows if installing sentence-transformers:
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+faster-whisper==1.1.0
+opencv-python-headless==4.10.0.84
+scenedetect[opencv]==0.6.5.2
+sentence-transformers==3.3.1
+numpy==1.26.4
+
+# Video Processing
+moviepy==2.1.2
+
+# YouTube Data API v3 & OAuth 2.0
+google-api-python-client==2.156.0
+google-auth-oauthlib==1.2.1
+google-auth==2.37.0
+
+# Testing
+pytest==8.3.4
+pytest-asyncio==0.25.0

@@ -1,0 +1,65 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Manrope", "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-canvas: #09090b;
+  --color-surface: #111114;
+  --color-elevated: #18181b;
+  --color-line: #27272a;
+  --color-accent: #f97316;
+  --color-accent-hover: #ea580c;
+  --color-accent-amber: #f59e0b;
+}
+
+:root {
+  color-scheme: dark;
+  background-color: #09090b;
+  color: #f4f4f5;
+  font-family: var(--font-sans);
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  background-color: #09090b;
+}
+
+/* Single-elevation obsidian studio surface — crisp hairlines, zero muddy glow */
+.glass-card {
+  background: #111114;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.glass-panel {
+  background: #0d0d10;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+/* Crisp dark scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: #09090b;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #27272a;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3f3f46;
+}
+
+/* Clean tabular numbers for scores, durations, timestamps */
+.num-tab {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
