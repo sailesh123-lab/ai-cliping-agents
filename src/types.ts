@@ -509,6 +509,8 @@ export interface IntegrationStatus {
   tavilyConfigured: boolean;
   youtubeConfigured: boolean;
   geminiConfigured: boolean;
+  groqConfigured?: boolean;
+  mistralConfigured?: boolean;
   telegramConfigured: boolean;
   youtubeUploadConfigured: boolean;
   tiktokConfigured: boolean;

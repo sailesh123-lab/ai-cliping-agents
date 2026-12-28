@@ -34,6 +34,8 @@ import {
   testGeminiConnection,
   transcribeAudioWithGemini,
 } from './server/services/gemini.ts';
+import { testGroqConnection } from './server/services/groq.ts';
+import { testMistralConnection } from './server/services/mistral.ts';
 import { listLocalModels, testLocalModel } from './server/services/localLlm.ts';
 import { tavilySearch, testTavilyConnection } from './server/services/tavily.ts';
 import {
@@ -1434,6 +1436,14 @@ app.post('/api/integrations/test/:service', async (req, res) => {
   }
   if (service === 'gemini') {
     res.json(await testGeminiConnection());
+    return;
+  }
+  if (service === 'groq') {
+    res.json(await testGroqConnection());
+    return;
+  }
+  if (service === 'mistral') {
+    res.json(await testMistralConnection());
     return;
   }
   if (service === 'local_llm') {

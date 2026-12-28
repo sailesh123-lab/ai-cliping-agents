@@ -7,6 +7,8 @@ type ServiceKey =
   | 'tavily'
   | 'youtube'
   | 'gemini'
+  | 'groq'
+  | 'mistral'
   | 'local_llm'
   | 'colab_mcp'
   | 'ffmpeg'
@@ -52,6 +54,20 @@ export function ApiConnectionsView() {
       envVar: 'GEMINI_API_KEY',
       configured: Boolean(integrations?.geminiConfigured),
       purpose: 'Hindi/Hinglish audio transcription (gemini-3.5-transcribe) & fallback clip analysis.',
+    },
+    {
+      key: 'groq',
+      label: 'Groq API (Llama 3.3 + Whisper v3 Turbo)',
+      envVar: 'GROQ_API_KEY',
+      configured: Boolean(integrations?.groqConfigured),
+      purpose: 'Fast cloud inference & fallback for Hook Timeline analysis and audio transcription.',
+    },
+    {
+      key: 'mistral',
+      label: 'Mistral AI API (Fast Backup)',
+      envVar: 'MISTRAL_API_KEY',
+      configured: Boolean(integrations?.mistralConfigured),
+      purpose: 'Automatic third-tier backup (Gemini → Groq → Mistral) to keep the live site working during rate limits.',
     },
     {
       key: 'local_llm',
@@ -131,7 +147,7 @@ export function ApiConnectionsView() {
                   <div className="font-[var(--font-display)] font-semibold text-[15px] text-white">
                     {s.label}
                   </div>
-                  <div className="text-[11.5px] font-mono text-purple-300 mt-0.5">{s.envVar}</div>
+                  <div className="text-[11.5px] font-mono text-amber-400 mt-0.5">{s.envVar}</div>
                 </div>
                 <span
                   className={`text-[12px] font-medium flex items-center gap-1 shrink-0 ${

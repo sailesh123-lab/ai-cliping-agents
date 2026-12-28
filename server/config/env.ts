@@ -30,6 +30,10 @@ export const ENV = {
   TAVILY_API_KEY: (process.env.TAVILY_API_KEY || '').trim(),
   YOUTUBE_API_KEY: (process.env.YOUTUBE_API_KEY || '').trim(),
   GEMINI_API_KEY: (process.env.GEMINI_API_KEY || '').trim(),
+  GROQ_API_KEY: (process.env.GROQ_API_KEY || '').trim(),
+  GROQ_MODEL: (process.env.GROQ_MODEL || 'llama-3.3-70b-versatile').trim(),
+  MISTRAL_API_KEY: (process.env.MISTRAL_API_KEY || '').trim(),
+  MISTRAL_MODEL: (process.env.MISTRAL_MODEL || 'mistral-small-latest').trim(),
   LOCAL_LLM_BASE_URL: (process.env.LOCAL_LLM_BASE_URL || 'http://localhost:11434/v1').trim(),
   PRIMARY_LOCAL_MODEL: (process.env.PRIMARY_LOCAL_MODEL || 'qwen3.5:4b').trim(),
   SECONDARY_LOCAL_MODEL: (
@@ -83,6 +87,8 @@ export function getIntegrationStatus(
     tavilyConfigured: Boolean(process.env.TAVILY_API_KEY?.trim()),
     youtubeConfigured: Boolean(process.env.YOUTUBE_API_KEY?.trim()),
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    groqConfigured: Boolean(process.env.GROQ_API_KEY?.trim()),
+    mistralConfigured: Boolean(process.env.MISTRAL_API_KEY?.trim()),
     telegramConfigured: Boolean(
       process.env.TELEGRAM_BOT_TOKEN?.trim() && process.env.TELEGRAM_CHAT_ID?.trim()
     ),

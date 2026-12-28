@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { ENV } from '../config/env.ts';
 import { runGeminiInteraction } from './geminiRunner.ts';
+import { callGroqChat, isGroqConfigured } from './groq.ts';
+import { callMistralChat, isMistralConfigured } from './mistral.ts';
 import { extractYouTubeVideoId, isValidYouTubeUrl } from './youtube.ts';
 
 export const AnalyzeHookTimelineSchema = z.object({
@@ -346,19 +348,92 @@ export async function analyzeVideoUrlHookTimeline(
     .join('\n');
 
   const shouldGround = meta.isYouTube && !input.manualTranscript?.trim();
-  const { interaction, modelUsed } = await runGeminiInteraction({
-    input: prompt,
-    system_instruction:
-      'You are an expert short-form video retention editor. Return only valid JSON following the requested schema.',
-    tools: shouldGround ? [{ type: 'google_search' }] : undefined,
-    timeoutMs: 32000,
-  });
-
   const analysisSources = [...meta.sources];
-  if (shouldGround) analysisSources.push('Google Search Grounding');
-  analysisSources.push(`Gemini (${modelUsed})`);
+  let modelUsed = '';
+  let rawModelOutput = '';
 
-  const parsedJson = parseModelJson(interaction.output_text || '');
+  const systemInstruction =
+    'You are an expert short-form video retention editor. Return only valid JSON following the requested schema.';
+
+  const providers: Array<{
+    name: string;
+    available: boolean;
+    run: () => Promise<{ text: string; modelUsed: string; grounded?: boolean }>;
+  }> = [
+    {
+      name: 'Gemini',
+      available: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      run: async () => {
+        const res = await runGeminiInteraction({
+          input: prompt,
+          system_instruction: systemInstruction,
+          tools: shouldGround ? [{ type: 'google_search' }] : undefined,
+          timeoutMs: 32000,
+        });
+        return {
+          text: res.interaction.output_text || '',
+          modelUsed: res.modelUsed,
+          grounded: shouldGround,
+        };
+      },
+    },
+    {
+      name: 'Groq',
+      available: isGroqConfigured(),
+      run: async () => {
+        const res = await callGroqChat({
+          systemPrompt: systemInstruction,
+          userPrompt: prompt,
+          jsonMode: true,
+          timeoutMs: 30000,
+        });
+        return { text: res.text, modelUsed: res.modelUsed };
+      },
+    },
+    {
+      name: 'Mistral',
+      available: isMistralConfigured(),
+      run: async () => {
+        const res = await callMistralChat({
+          systemPrompt: systemInstruction,
+          userPrompt: prompt,
+          jsonMode: true,
+          timeoutMs: 30000,
+        });
+        return { text: res.text, modelUsed: res.modelUsed };
+      },
+    },
+  ];
+
+  const availableProviders = providers.filter((p) => p.available);
+  if (availableProviders.length === 0) {
+    throw new Error(
+      'Configure GEMINI_API_KEY, GROQ_API_KEY, or MISTRAL_API_KEY in Settings > Secrets to analyze hook timelines.'
+    );
+  }
+
+  let lastErr: unknown;
+  for (let i = 0; i < availableProviders.length; i++) {
+    const provider = availableProviders[i];
+    try {
+      const out = await provider.run();
+      modelUsed = out.modelUsed;
+      rawModelOutput = out.text;
+      if (out.grounded) analysisSources.push('Google Search Grounding');
+      analysisSources.push(
+        i === 0 ? `${provider.name} (${modelUsed})` : `${provider.name} backup (${modelUsed})`
+      );
+      break;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+
+  if (!rawModelOutput) {
+    throw lastErr instanceof Error ? lastErr : new Error('All configured AI providers failed.');
+  }
+
+  const parsedJson = parseModelJson(rawModelOutput);
   const rawMoments = Array.isArray(parsedJson.moments) ? parsedJson.moments : [];
 
   if (rawMoments.length === 0) {
