@@ -4,6 +4,8 @@ import path from 'path';
 import { execSync } from 'child_process';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
+import ffmpegStatic from 'ffmpeg-static';
+import ffprobeStatic from 'ffprobe-static';
 
 dotenv.config();
 
@@ -41,7 +43,9 @@ export const ENV = {
   ).trim(),
   FFMPEG_PATH: (process.env.FFMPEG_PATH || 'ffmpeg').trim(),
   FFPROBE_PATH: (process.env.FFPROBE_PATH || 'ffprobe').trim(),
-  FFMPEG_PRESET: (process.env.FFMPEG_PRESET || 'veryfast').trim(),
+  FFMPEG_PRESET: (
+    process.env.FFMPEG_PRESET || (os.totalmem() < 1600 * 1024 * 1024 ? 'ultrafast' : 'veryfast')
+  ).trim(),
   MAX_UPLOAD_MB: Math.max(50, Number(process.env.MAX_UPLOAD_MB || 512)),
 };
 
@@ -67,8 +71,20 @@ function resolveBinary(configured: string, fallbacks: string[]): { path: string;
   return { path: configured, available: false };
 }
 
-const resolvedFfmpeg = resolveBinary(ENV.FFMPEG_PATH, ['/usr/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/bin/ffmpeg']);
-const resolvedFfprobe = resolveBinary(ENV.FFPROBE_PATH, ['/usr/bin/ffprobe', '/usr/local/bin/ffprobe', '/bin/ffprobe']);
+const bundledFfmpeg = typeof ffmpegStatic === 'string' ? ffmpegStatic : '';
+const bundledFfprobe =
+  ffprobeStatic && typeof (ffprobeStatic as { path?: string }).path === 'string'
+    ? (ffprobeStatic as { path: string }).path
+    : '';
+
+const resolvedFfmpeg = resolveBinary(
+  ENV.FFMPEG_PATH,
+  [bundledFfmpeg, '/usr/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/bin/ffmpeg'].filter(Boolean)
+);
+const resolvedFfprobe = resolveBinary(
+  ENV.FFPROBE_PATH,
+  [bundledFfprobe, '/usr/bin/ffprobe', '/usr/local/bin/ffprobe', '/bin/ffprobe'].filter(Boolean)
+);
 ENV.FFMPEG_PATH = resolvedFfmpeg.path;
 ENV.FFPROBE_PATH = resolvedFfprobe.path;
 
@@ -89,6 +105,12 @@ export function getIntegrationStatus(
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
     groqConfigured: Boolean(process.env.GROQ_API_KEY?.trim()),
     mistralConfigured: Boolean(process.env.MISTRAL_API_KEY?.trim()),
+    kokoroConfigured: Boolean(process.env.KOKORO_TTS_URL?.trim() || process.env.TTS_AI_API_KEY?.trim()),
+    pollinationsConfigured: true,
+    klingConfigured: Boolean(
+      process.env.KLING_API_KEY?.trim() ||
+        (process.env.KLING_ACCESS_KEY?.trim() && process.env.KLING_SECRET_KEY?.trim())
+    ),
     telegramConfigured: Boolean(
       process.env.TELEGRAM_BOT_TOKEN?.trim() && process.env.TELEGRAM_CHAT_ID?.trim()
     ),

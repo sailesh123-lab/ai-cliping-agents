@@ -511,6 +511,9 @@ export interface IntegrationStatus {
   geminiConfigured: boolean;
   groqConfigured?: boolean;
   mistralConfigured?: boolean;
+  kokoroConfigured?: boolean;
+  pollinationsConfigured?: boolean;
+  klingConfigured?: boolean;
   telegramConfigured: boolean;
   youtubeUploadConfigured: boolean;
   tiktokConfigured: boolean;

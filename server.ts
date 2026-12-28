@@ -35,7 +35,10 @@ import {
   transcribeAudioWithGemini,
 } from './server/services/gemini.ts';
 import { testGroqConnection } from './server/services/groq.ts';
+import { getKlingTaskStatus, startKlingImageToVideo, testKlingConnection } from './server/services/klingAi.ts';
+import { testKokoroTtsConnection } from './server/services/kokoroTts.ts';
 import { testMistralConnection } from './server/services/mistral.ts';
+import { testPollinationsConnection } from './server/services/freeImageGen.ts';
 import { listLocalModels, testLocalModel } from './server/services/localLlm.ts';
 import { tavilySearch, testTavilyConnection } from './server/services/tavily.ts';
 import {
@@ -1446,6 +1449,18 @@ app.post('/api/integrations/test/:service', async (req, res) => {
     res.json(await testMistralConnection());
     return;
   }
+  if (service === 'kokoro_tts') {
+    res.json(await testKokoroTtsConnection());
+    return;
+  }
+  if (service === 'pollinations') {
+    res.json(await testPollinationsConnection());
+    return;
+  }
+  if (service === 'kling') {
+    res.json(await testKlingConnection());
+    return;
+  }
   if (service === 'local_llm') {
     try {
       const models = await listLocalModels(store.settings.localLlmBaseUrl);
@@ -2543,6 +2558,37 @@ app.get('/api/export/bundle', (_req, res) => {
     archive.file(file.absPath, { name: `ai-clip-studio/${file.relPath}` });
   }
   void archive.finalize();
+});
+
+// Kling AI Backup Image-to-Video Routes
+const KlingAnimateSchema = z.object({
+  image: z.string().trim().min(16, 'Provide a generated image data URL or HTTPS URL.'),
+  prompt: z.string().trim().max(1000).default('Smooth cinematic camera motion, subtle depth parallax'),
+  durationSec: z.union([z.literal(5), z.literal(10)]).default(5),
+  aspectRatio: z.enum(['9:16', '16:9']).default('9:16'),
+});
+
+app.post('/api/stories/kling-animate', async (req, res) => {
+  const parsed = KlingAnimateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid Kling AI request.' });
+    return;
+  }
+  try {
+    const task = await startKlingImageToVideo(parsed.data);
+    res.json(task);
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Kling AI animation failed.' });
+  }
+});
+
+app.get('/api/stories/kling-status/:taskId', async (req, res) => {
+  try {
+    const status = await getKlingTaskStatus(req.params.taskId);
+    res.json(status);
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Kling AI status failed.' });
+  }
 });
 
 // SaileshGPT Review-First Clipping Pipeline (Supabase Postgres + Ollama qwen3.5:4b)

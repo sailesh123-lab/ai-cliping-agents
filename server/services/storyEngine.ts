@@ -8,6 +8,7 @@ import { newId } from '../config/store.ts';
 import { probeVideoFile, writeSubtitleFiles } from './ffmpeg.ts';
 import { transcribeAudioWithGemini } from './gemini.ts';
 import { runGeminiInteraction } from './geminiRunner.ts';
+import { isKokoroOrTtsAiConfigured, synthesizeWithKokoroOrTtsAi } from './kokoroTts.ts';
 import type {
   LanguageOption,
   StoryArtStyle,
@@ -495,13 +496,35 @@ export async function previewStoryVoice(params: {
   voice: StoryVoiceName;
   voiceStyle: StoryVoiceStyle;
   language: LanguageOption;
-}): Promise<{ audioBase64: string; mimeType: 'audio/wav'; voice: string }> {
-  if (!process.env.GEMINI_API_KEY?.trim()) {
-    throw new Error('GEMINI_API_KEY is not configured in server environment (Settings > Secrets).');
-  }
+}): Promise<{ audioBase64: string; mimeType: 'audio/wav' | 'audio/mpeg'; voice: string; provider?: string }> {
   const clean = params.text.trim().slice(0, 450);
   if (!clean) {
     throw new Error('Enter narration text to preview the voice.');
+  }
+
+  // 1. Default-first: Kokoro / TTS.ai when configured
+  if (isKokoroOrTtsAiConfigured()) {
+    try {
+      const res = await synthesizeWithKokoroOrTtsAi({
+        text: clean,
+        voice: params.voice,
+        language: params.language,
+      });
+      return {
+        audioBase64: res.buffer.toString('base64'),
+        mimeType: res.mimeType,
+        voice: res.voiceUsed,
+        provider: 'kokoro_tts',
+      };
+    } catch (err) {
+      console.warn('Kokoro/TTS.ai preview failed, falling back to Gemini TTS:', err);
+    }
+  }
+
+  if (!process.env.GEMINI_API_KEY?.trim()) {
+    throw new Error(
+      'Configure KOKORO_TTS_URL / TTS_AI_API_KEY or GEMINI_API_KEY in Settings > Secrets for voiceover previews.'
+    );
   }
   const langTag = params.language === 'hindi' || params.language === 'hinglish' ? 'hi-IN' : 'en-US';
   const styleDesc = VOICE_STYLE_PROMPTS[params.voiceStyle] || VOICE_STYLE_PROMPTS.energetic;
@@ -531,7 +554,7 @@ export async function previewStoryVoice(params: {
   if (!audioData) {
     throw new Error('TTS returned no audio data. Try a shorter line or different voice.');
   }
-  return { audioBase64: audioData, mimeType: 'audio/wav', voice: params.voice };
+  return { audioBase64: audioData, mimeType: 'audio/wav', voice: params.voice, provider: 'gemini_tts' };
 }
 
 async function synthesizeSceneWav(
@@ -541,11 +564,28 @@ async function synthesizeSceneWav(
   language: LanguageOption,
   outPath: string
 ): Promise<{ durationSec: number | null; warning?: string }> {
-  if (!process.env.GEMINI_API_KEY?.trim()) {
-    return { durationSec: null, warning: 'GEMINI_API_KEY is not set for TTS narration.' };
-  }
   if (!text.trim()) {
     return { durationSec: null };
+  }
+
+  // 1. Default-first: Kokoro / TTS.ai when configured
+  if (isKokoroOrTtsAiConfigured()) {
+    try {
+      const res = await synthesizeWithKokoroOrTtsAi({
+        text: text.trim(),
+        voice,
+        language,
+      });
+      fs.writeFileSync(outPath, res.buffer);
+      const probe = await probeVideoFile(outPath);
+      return { durationSec: probe.durationSec > 0 ? probe.durationSec : null };
+    } catch (err) {
+      console.warn('Kokoro/TTS.ai synthesis failed, falling back to Gemini TTS:', err);
+    }
+  }
+
+  if (!process.env.GEMINI_API_KEY?.trim()) {
+    return { durationSec: null, warning: 'Set KOKORO_TTS_URL / TTS_AI_API_KEY or GEMINI_API_KEY for TTS narration.' };
   }
   const langTag = language === 'hindi' || language === 'hinglish' ? 'hi-IN' : 'en-US';
   const styleDesc = VOICE_STYLE_PROMPTS[voiceStyle] || VOICE_STYLE_PROMPTS.energetic;

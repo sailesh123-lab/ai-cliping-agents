@@ -21,6 +21,7 @@ import { CustomMediaStoryBuilder } from '../components/CustomMediaStoryBuilder';
 import { HuggingFaceImageLab } from '../components/HuggingFaceImageLab';
 import { STORY_VOICE_OPTIONS, STORY_VOICE_STYLE_OPTIONS } from '../constants/voices';
 import { useStudio } from '../context/StudioContext';
+import { renderStoryInBrowser } from '../utils/browserVideoRender';
 import { drawStoryScene, renderStorySceneToDataUrl } from '../utils/storyCanvas';
 import type {
   FreeImageModelInfo,
@@ -196,9 +197,9 @@ export function StoryStudioView() {
   const [draftVoiceEnabled, setDraftVoiceEnabled] = useState(true);
   const [draftAspect, setDraftAspect] = useState<'9:16' | '16:9'>('9:16');
 
-  // AI image generation model state (defaults to Smart Cascade: HF FLUX.1 / Gemini Vector AI)
+  // AI image generation model state (defaults to Pollinations AI FLUX)
   const [imageModels, setImageModels] = useState<FreeImageModelInfo[]>([]);
-  const [selectedImageModel, setSelectedImageModel] = useState<string>('auto_best_free');
+  const [selectedImageModel, setSelectedImageModel] = useState<string>('pollinations_flux');
   const [autoGenerateImages, setAutoGenerateImages] = useState(true);
   const [generatingImgKey, setGeneratingImgKey] = useState<string | null>(null);
   const [generatingAllImgs, setGeneratingAllImgs] = useState(false);
@@ -207,7 +208,9 @@ export function StoryStudioView() {
     void listImageModels()
       .then((models) => {
         setImageModels(models);
-        if (models.some((m) => m.id === 'auto_best_free')) {
+        if (models.some((m) => m.id === 'pollinations_flux')) {
+          setSelectedImageModel('pollinations_flux');
+        } else if (models.some((m) => m.id === 'auto_best_free')) {
           setSelectedImageModel('auto_best_free');
         }
       })
@@ -473,7 +476,43 @@ export function StoryStudioView() {
       }
       navigate('/exports');
     } catch (err) {
-      toast(err instanceof Error ? err.message : '2D video render failed.', 'error');
+      const msg = err instanceof Error ? err.message : '2D video render failed.';
+      const shouldFallback =
+        /503|ffmpeg|timeout|timed out|unavailable|memory|failed to fetch|502|504/i.test(msg);
+      if (shouldFallback && draftScenes.length > 0) {
+        try {
+          toast('Server render unavailable (503) — rendering directly in your browser...', 'info');
+          const fallbackScenes = await Promise.all(
+            draftScenes.map(async (sc) => ({
+              ...sc,
+              frameDataUrl: await renderStorySceneToDataUrl(sc, draftArtStyle, draftAspect),
+            }))
+          );
+          const out = await renderStoryInBrowser({
+            title: draftTitle || 'story-video',
+            aspectRatio: draftAspect,
+            scenes: fallbackScenes,
+            onProgress: (label) => setRenderWarning(label),
+          });
+          const url = URL.createObjectURL(out.blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = out.filename;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 4000);
+          setRenderWarning(
+            `Rendered & downloaded ${out.filename} directly in your browser (bypassed Render 503 limit).`
+          );
+          toast(`Downloaded ${out.filename} via browser renderer!`, 'success');
+          return;
+        } catch (fallbackErr) {
+          const fbMsg = fallbackErr instanceof Error ? fallbackErr.message : msg;
+          setRenderWarning(fbMsg);
+          toast(fbMsg, 'error');
+          return;
+        }
+      }
+      toast(msg, 'error');
     } finally {
       setRendering(false);
     }
@@ -705,7 +744,7 @@ export function StoryStudioView() {
               className="w-full rounded-xl bg-[#0B0D13] border border-white/[0.1] px-3 py-2 text-[13px] text-white"
             >
               {imageModels.length === 0 ? (
-                <option value="auto_best_free">Auto Best AI Art (Smart Cascade — Recommended)</option>
+                <option value="pollinations_flux">Pollinations AI FLUX (Default — Free)</option>
               ) : (
                 imageModels.map((m) => (
                   <option key={m.id} value={m.id}>

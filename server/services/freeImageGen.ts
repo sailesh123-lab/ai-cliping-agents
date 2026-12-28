@@ -376,11 +376,12 @@ export function listFreeImageModels(): FreeImageModelInfo[] {
     },
     {
       id: 'pollinations_flux',
-      label: 'FLUX.1 (Pollinations Free)',
+      label: 'Pollinations AI FLUX (Default — Free)',
       provider: 'Pollinations',
-      costNote: 'Free · No API Key (rate-limited)',
+      costNote: process.env.POLLINATIONS_API_KEY?.trim() ? 'Free + API Key Ready' : 'Free · No API Key Required',
       configured: true,
-      description: 'Open FLUX model via Pollinations; anonymous traffic can occasionally hit HTTP 402/503 rate limits.',
+      featured: true,
+      description: 'Default AI image generator for stories and short videos via Pollinations AI FLUX (optional POLLINATIONS_API_KEY supported).',
       speedNote: '~4–12s',
     },
     {
@@ -978,8 +979,12 @@ export async function generateFreeSceneImage(params: {
         const url =
           `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}` +
           `?model=flux&width=${polWidth}&height=${polHeight}&seed=${baseSeed}&nologo=true`;
+        const polHeaders: Record<string, string> = { 'User-Agent': 'Mozilla/5.0' };
+        if (process.env.POLLINATIONS_API_KEY?.trim()) {
+          polHeaders.Authorization = `Bearer ${process.env.POLLINATIONS_API_KEY.trim()}`;
+        }
         const res = await fetch(url, {
-          headers: { 'User-Agent': 'Mozilla/5.0' },
+          headers: polHeaders,
           signal: AbortSignal.timeout(25000),
         });
         const ct = res.headers.get('content-type') || '';
@@ -1106,8 +1111,12 @@ export async function generateFreeSceneImage(params: {
         `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}` +
         `?model=flux&width=${polWidth}&height=${polHeight}&seed=${attemptSeed}&nologo=true`;
       try {
+        const polHeaders: Record<string, string> = { 'User-Agent': 'Mozilla/5.0' };
+        if (process.env.POLLINATIONS_API_KEY?.trim()) {
+          polHeaders.Authorization = `Bearer ${process.env.POLLINATIONS_API_KEY.trim()}`;
+        }
         const res = await fetch(url, {
-          headers: { 'User-Agent': 'Mozilla/5.0' },
+          headers: polHeaders,
           signal: AbortSignal.timeout(40000),
         });
         if (!res.ok) {
@@ -1466,4 +1475,34 @@ export async function generateBatchSceneImages(params: {
   }
 
   return { dataUrls, warnings, modelUsed: activeModel };
+}
+
+export async function testPollinationsConnection(): Promise<{ ok: boolean; message: string }> {
+  try {
+    const headers: Record<string, string> = { 'User-Agent': 'Mozilla/5.0' };
+    if (process.env.POLLINATIONS_API_KEY?.trim()) {
+      headers.Authorization = `Bearer ${process.env.POLLINATIONS_API_KEY.trim()}`;
+    }
+    const res = await fetch(
+      'https://image.pollinations.ai/prompt/minimal%20studio%20camera?model=flux&width=256&height=256&nologo=true',
+      { headers, signal: AbortSignal.timeout(12000) }
+    );
+    if (res.ok) {
+      return {
+        ok: true,
+        message: process.env.POLLINATIONS_API_KEY?.trim()
+          ? 'Connected — Pollinations AI FLUX is ready with your API key.'
+          : 'Connected — Pollinations AI FLUX free endpoint is ready (no API key needed).',
+      };
+    }
+    return {
+      ok: false,
+      message: `Pollinations AI responded HTTP ${res.status}. Add POLLINATIONS_API_KEY in Settings > Secrets for higher limits.`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: `Cannot reach Pollinations AI: ${err instanceof Error ? err.message : 'network error'}.`,
+    };
+  }
 }

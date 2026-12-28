@@ -9,6 +9,9 @@ type ServiceKey =
   | 'gemini'
   | 'groq'
   | 'mistral'
+  | 'kokoro_tts'
+  | 'pollinations'
+  | 'kling'
   | 'local_llm'
   | 'colab_mcp'
   | 'ffmpeg'
@@ -68,6 +71,27 @@ export function ApiConnectionsView() {
       envVar: 'MISTRAL_API_KEY',
       configured: Boolean(integrations?.mistralConfigured),
       purpose: 'Automatic third-tier backup (Gemini → Groq → Mistral) to keep the live site working during rate limits.',
+    },
+    {
+      key: 'kokoro_tts',
+      label: 'Kokoro / TTS.ai (Default Voiceover)',
+      envVar: 'KOKORO_TTS_URL / TTS_AI_API_KEY',
+      configured: Boolean(integrations?.kokoroConfigured),
+      purpose: 'Natural-sounding story voiceovers (defaults to Kokoro/TTS.ai when set, with automatic Gemini TTS fallback).',
+    },
+    {
+      key: 'pollinations',
+      label: 'Pollinations AI (Default Story Images)',
+      envVar: 'POLLINATIONS_API_KEY (optional — works free)',
+      configured: true,
+      purpose: 'Default FLUX image generator for stories and short videos. Works keyless for free or with an optional API key.',
+    },
+    {
+      key: 'kling',
+      label: 'Kling AI (Backup Image-to-Video)',
+      envVar: 'KLING_ACCESS_KEY + KLING_SECRET_KEY (or KLING_API_KEY)',
+      configured: Boolean(integrations?.klingConfigured),
+      purpose: 'Turns generated story images into cinematic 5s/10s vertical video clips as a backup video engine.',
     },
     {
       key: 'local_llm',
