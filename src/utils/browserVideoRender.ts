@@ -59,8 +59,13 @@ export async function renderStoryInBrowser(params: {
     throw new Error('Could not initialize canvas context for video export.');
   }
 
+  const validScenes = params.scenes.filter((s) => Boolean(s.frameDataUrl && s.frameDataUrl.trim()));
+  if (validScenes.length === 0) {
+    throw new Error('Generate at least one scene image before exporting video.');
+  }
+
   const loadedScenes = await Promise.all(
-    params.scenes.map(async (scene) => ({
+    validScenes.map(async (scene) => ({
       scene,
       img: await loadImage(scene.frameDataUrl),
       durationSec: Math.max(2, Math.min(15, Number(scene.durationSec) || 5)),
@@ -86,10 +91,14 @@ export async function renderStoryInBrowser(params: {
 
   const donePromise = new Promise<Blob>((resolve, reject) => {
     recorder.onstop = () => {
+      stream.getTracks().forEach((tr) => tr.stop());
       const mimeType = selectedMime || recorder.mimeType || 'video/webm';
       resolve(new Blob(chunks, { type: mimeType }));
     };
-    recorder.onerror = () => reject(new Error('Browser video recording failed.'));
+    recorder.onerror = () => {
+      stream.getTracks().forEach((tr) => tr.stop());
+      reject(new Error('Browser video recording failed.'));
+    };
   });
 
   recorder.start(250);
@@ -148,7 +157,6 @@ export async function renderStoryInBrowser(params: {
   }
 
   recorder.stop();
-  stream.getTracks().forEach((tr) => tr.stop());
   const blob = await donePromise;
   const safeBase = params.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'story-video';
   const ext = (selectedMime || '').includes('mp4') ? 'mp4' : 'webm';

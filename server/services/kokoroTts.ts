@@ -56,6 +56,12 @@ export async function testKokoroTtsConnection(): Promise<{
           message: `Connected to Kokoro TTS server at ${cfg.kokoroUrl}.`,
         };
       }
+      if (res.status >= 500) {
+        return {
+          ok: false,
+          message: `Kokoro endpoint returned server error HTTP ${res.status} at ${cfg.kokoroUrl}.`,
+        };
+      }
       return {
         ok: true,
         message: `Kokoro endpoint responded HTTP ${res.status} (server reachable at ${cfg.kokoroUrl}).`,
@@ -147,6 +153,10 @@ export async function synthesizeWithKokoroOrTtsAi(params: {
   }
 
   const ct = (res.headers.get('content-type') || '').toLowerCase();
+  if (ct.includes('application/json') || ct.includes('text/html') || ct.includes('text/plain')) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Kokoro/TTS.ai returned unexpected ${ct} instead of audio: ${errText.slice(0, 140)}`);
+  }
   const buffer = Buffer.from(await res.arrayBuffer());
   if (buffer.length < 256) {
     throw new Error('Kokoro/TTS.ai returned empty audio data.');

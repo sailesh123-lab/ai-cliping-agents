@@ -63,70 +63,105 @@ export async function generate2DStoryboard(params: {
       ? 'Write narration and captions in catchy natural Hinglish (Hindi + English mix).'
       : 'Write crisp, engaging narration and short punchy captions in English.';
 
-  const { interaction: res } = await runGeminiInteraction({
-    system_instruction:
-      'You are an expert 2D animated YouTube Shorts storyboard writer. ' +
-      'Create gripping, fast-paced short stories under 60 seconds with a strong opening hook in Scene 1 and a satisfying twist or takeaway in the final scene. ' +
-      langRule,
-    input:
-      `Story idea: "${params.prompt}"\n` +
-      `Visual style: ${params.artStyle}. Target total duration: ${targetSec}s across EXACTLY ${sceneCount} scenes (~${perScene}s each).\n` +
-      `Choose valid backgroundType (city|forest|room|highway|rooftop|arcade), characterPose (standing|running|surprised|talking|celebrating|sneaking), cameraMotion (zoom_in|zoom_out|pan_left|pan_right), and vivid hex primaryColor/accentColor pairs matching the mood.`,
-    response_format: {
-      type: 'text',
-      mime_type: 'application/json',
-      schema: {
-        type: 'object',
-        properties: {
-          title: { type: 'string' },
-          scenes: {
-            type: 'array',
-            items: {
-              type: 'object',
-              properties: {
-                narration: { type: 'string' },
-                caption: { type: 'string' },
-                visualDescription: { type: 'string' },
-                backgroundType: {
-                  type: 'string',
-                  enum: ['city', 'forest', 'room', 'highway', 'rooftop', 'arcade'],
+  let parsed: { title?: string; scenes?: Array<Partial<StoryScene>> } = {};
+  try {
+    const { interaction: res } = await runGeminiInteraction({
+      system_instruction:
+        'You are an expert 2D animated YouTube Shorts storyboard writer. ' +
+        'Create gripping, fast-paced short stories under 60 seconds with a strong opening hook in Scene 1 and a satisfying twist or takeaway in the final scene. ' +
+        langRule,
+      input:
+        `Story idea: "${params.prompt}"\n` +
+        `Visual style: ${params.artStyle}. Target total duration: ${targetSec}s across EXACTLY ${sceneCount} scenes (~${perScene}s each).\n` +
+        `Choose valid backgroundType (city|forest|room|highway|rooftop|arcade), characterPose (standing|running|surprised|talking|celebrating|sneaking), cameraMotion (zoom_in|zoom_out|pan_left|pan_right), and vivid hex primaryColor/accentColor pairs matching the mood.`,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            title: { type: 'string' },
+            scenes: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  narration: { type: 'string' },
+                  caption: { type: 'string' },
+                  visualDescription: { type: 'string' },
+                  backgroundType: {
+                    type: 'string',
+                    enum: ['city', 'forest', 'room', 'highway', 'rooftop', 'arcade'],
+                  },
+                  characterPose: {
+                    type: 'string',
+                    enum: ['standing', 'running', 'surprised', 'talking', 'celebrating', 'sneaking'],
+                  },
+                  cameraMotion: {
+                    type: 'string',
+                    enum: ['zoom_in', 'zoom_out', 'pan_left', 'pan_right'],
+                  },
+                  primaryColor: { type: 'string' },
+                  accentColor: { type: 'string' },
+                  durationSec: { type: 'number' },
                 },
-                characterPose: {
-                  type: 'string',
-                  enum: ['standing', 'running', 'surprised', 'talking', 'celebrating', 'sneaking'],
-                },
-                cameraMotion: {
-                  type: 'string',
-                  enum: ['zoom_in', 'zoom_out', 'pan_left', 'pan_right'],
-                },
-                primaryColor: { type: 'string' },
-                accentColor: { type: 'string' },
-                durationSec: { type: 'number' },
+                required: [
+                  'narration',
+                  'caption',
+                  'visualDescription',
+                  'backgroundType',
+                  'characterPose',
+                  'cameraMotion',
+                  'primaryColor',
+                  'accentColor',
+                  'durationSec',
+                ],
               },
-              required: [
-                'narration',
-                'caption',
-                'visualDescription',
-                'backgroundType',
-                'characterPose',
-                'cameraMotion',
-                'primaryColor',
-                'accentColor',
-                'durationSec',
-              ],
             },
           },
+          required: ['title', 'scenes'],
         },
-        required: ['title', 'scenes'],
       },
-    },
-    thinking_level: 'low',
-  });
-
-  const parsed = JSON.parse(res.output_text?.trim() || '{}') as {
-    title?: string;
-    scenes?: Array<Partial<StoryScene>>;
-  };
+      thinking_level: 'minimal',
+      timeoutMs: 22000,
+    });
+    parsed = JSON.parse(res.output_text?.trim() || '{}') as {
+      title?: string;
+      scenes?: Array<Partial<StoryScene>>;
+    };
+  } catch (err) {
+    console.warn('[storyEngine] Gemini storyboard failed/timed out; using built-in template:', err instanceof Error ? err.message : err);
+    const topic = params.prompt.trim().slice(0, 90);
+    const bgs: Array<StoryScene['backgroundType']> = ['city', 'rooftop', 'highway', 'arcade', 'room', 'forest'];
+    const poses: StoryCharacterPose[] = ['surprised', 'talking', 'running', 'sneaking', 'celebrating', 'standing'];
+    const motions: StoryCameraMotion[] = ['zoom_in', 'pan_right', 'zoom_out', 'pan_left'];
+    const beats = [
+      { cap: 'WAIT FOR THIS…', nar: `Nobody expected this to happen: ${topic}.` },
+      { cap: 'IT STARTED FAST', nar: `Everything looked normal at first — until the first big twist hit.` },
+      { cap: 'THE TURNING POINT', nar: `One split-second decision changed the entire direction of the story.` },
+      { cap: 'THINGS ESCALATED', nar: `Suddenly the stakes doubled and there was no turning back.` },
+      { cap: 'UNEXPECTED TWIST', nar: `Just when it seemed over, something even wilder happened.` },
+      { cap: 'WHOA — WATCH', nar: `Every second counted right here as the climax kicked in.` },
+      { cap: 'THE FINAL PAYOFF', nar: `And that is why people still talk about this story today.` },
+    ];
+    parsed = {
+      title: topic.slice(0, 65) || 'Animated Story Short',
+      scenes: Array.from({ length: sceneCount }, (_, idx) => {
+        const beat = beats[idx === sceneCount - 1 ? beats.length - 1 : idx % (beats.length - 1)];
+        return {
+          narration: beat.nar,
+          caption: beat.cap,
+          visualDescription: `${topic} — scene ${idx + 1}, ${params.artStyle} dramatic lighting, dynamic composition`,
+          backgroundType: bgs[idx % bgs.length],
+          characterPose: poses[idx % poses.length],
+          cameraMotion: motions[idx % motions.length],
+          primaryColor: idx % 2 === 0 ? '#111114' : '#1E1B4B',
+          accentColor: idx % 2 === 0 ? '#F97316' : '#F59E0B',
+          durationSec: perScene,
+        };
+      }),
+    };
+  }
   const rawScenes = Array.isArray(parsed.scenes) ? parsed.scenes : [];
   if (rawScenes.length === 0) {
     throw new Error('Storyboard generator returned no scenes. Please try a clearer prompt.');
@@ -263,6 +298,8 @@ export async function generateStoryboardFromImages(params: {
       'Make Scene 1 a strong hook, connect every image smoothly, and end with a satisfying punchline or twist. ' +
       getLanguageRule(params.language),
     input: contentBlocks,
+    thinking_level: 'minimal',
+    timeoutMs: 22000,
     response_format: {
       type: 'text',
       mime_type: 'application/json',
@@ -301,7 +338,6 @@ export async function generateStoryboardFromImages(params: {
         required: ['title', 'scenes'],
       },
     },
-    thinking_level: 'low',
   });
 
   const parsed = JSON.parse(res.output_text?.trim() || '{}') as {
@@ -408,6 +444,8 @@ export async function generateStoryboardFromAudio(params: {
       `${hintLine}${transcriptBlock}` +
       `Visual art style: ${params.artStyle}. Split into EXACTLY ${sceneCount} scenes whose durationSec sum to ~${audioDurationSec.toFixed(1)}s (~${perScene}s each).\n` +
       `For each scene choose valid backgroundType (city|forest|room|highway|rooftop|arcade), characterPose (standing|running|surprised|talking|celebrating|sneaking), cameraMotion (zoom_in|zoom_out|pan_left|pan_right), vivid hex primaryColor/accentColor, short punchy caption, narration matching that beat of the transcript, and a detailed visualDescription suitable for generating 2D artwork.`,
+    thinking_level: 'minimal',
+    timeoutMs: 22000,
     response_format: {
       type: 'text',
       mime_type: 'application/json',
@@ -456,7 +494,6 @@ export async function generateStoryboardFromAudio(params: {
         required: ['title', 'scenes'],
       },
     },
-    thinking_level: 'low',
   });
 
   const parsed = JSON.parse(res.output_text?.trim() || '{}') as {

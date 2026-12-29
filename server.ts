@@ -2587,7 +2587,9 @@ app.get('/api/stories/kling-status/:taskId', async (req, res) => {
     const status = await getKlingTaskStatus(req.params.taskId);
     res.json(status);
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : 'Kling AI status failed.' });
+    const msg = err instanceof Error ? err.message : 'Kling AI status failed.';
+    const statusCode = /invalid kling task id/i.test(msg) ? 400 : 502;
+    res.status(statusCode).json({ error: msg });
   }
 });
 
@@ -2599,6 +2601,18 @@ app.use('/api', hookTimelineRouter);
 app.use(
   '/api',
   (err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    if (err instanceof multer.MulterError) {
+      const code = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+      if (!res.headersSent) {
+        res.status(code).json({
+          error:
+            err.code === 'LIMIT_FILE_SIZE'
+              ? 'Uploaded file exceeds the server size limit.'
+              : err.message,
+        });
+      }
+      return;
+    }
     const message = err instanceof Error ? err.message : 'Unexpected server error.';
     if (!res.headersSent) {
       res.status(500).json({ error: message });

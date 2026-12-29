@@ -78,6 +78,13 @@ export async function testKlingConnection(): Promise<{
         message: `Kling AI returned HTTP ${res.status}: ${errText.slice(0, 160)}`,
       };
     }
+    const body = (await res.json().catch(() => null)) as { code?: number; message?: string } | null;
+    if (body && typeof body.code === 'number' && body.code !== 0) {
+      return {
+        ok: false,
+        message: `Kling AI error (code ${body.code}): ${body.message || 'request rejected'}.`,
+      };
+    }
     return {
       ok: true,
       message: `Connected — Kling AI (${cfg.model}) is ready for backup image-to-video generation.`,
@@ -99,10 +106,16 @@ export async function startKlingImageToVideo(params: {
   const cfg = getKlingConfig();
   const token = buildKlingBearerToken();
 
-  // Kling expects either an https URL or raw base64 without data:... prefix
-  const normalizedImage = params.image.trim().startsWith('data:')
-    ? params.image.trim().replace(/^data:image\/[a-z0-9+.-]+;base64,/i, '')
-    : params.image.trim();
+  // Kling expects either an https/http URL or raw base64 without data:... prefix
+  const rawImg = params.image.trim();
+  const isDataUri = /^data:image\/[a-z0-9+.-]+;base64,/i.test(rawImg);
+  const isHttpUrl = /^https?:\/\//i.test(rawImg);
+  if (!isDataUri && !isHttpUrl) {
+    throw new Error('Kling AI requires a valid https:// image URL or base64 image data URL.');
+  }
+  const normalizedImage = isDataUri
+    ? rawImg.replace(/^data:image\/[a-z0-9+.-]+;base64,/i, '')
+    : rawImg;
 
   const res = await fetch(`${cfg.baseUrl}/v1/videos/image2video`, {
     method: 'POST',
@@ -127,9 +140,13 @@ export async function startKlingImageToVideo(params: {
   }
 
   const json = (await res.json()) as {
+    code?: number;
     data?: { task_id?: string; task_status?: string };
     message?: string;
   };
+  if (typeof json.code === 'number' && json.code !== 0) {
+    throw new Error(`Kling AI error (code ${json.code}): ${json.message || 'video creation rejected'}`);
+  }
   const taskId = json.data?.task_id;
   if (!taskId) {
     throw new Error(json.message || 'Kling AI did not return a task ID.');
@@ -164,6 +181,8 @@ export async function getKlingTaskStatus(taskId: string): Promise<{
   }
 
   const json = (await res.json()) as {
+    code?: number;
+    message?: string;
     data?: {
       task_id?: string;
       task_status?: string;
@@ -171,6 +190,9 @@ export async function getKlingTaskStatus(taskId: string): Promise<{
       task_result?: { videos?: Array<{ url?: string }> };
     };
   };
+  if (typeof json.code === 'number' && json.code !== 0) {
+    throw new Error(`Kling AI status error (code ${json.code}): ${json.message || 'unknown error'}`);
+  }
   const status = json.data?.task_status || 'processing';
   const videoUrl = json.data?.task_result?.videos?.[0]?.url || null;
   return {

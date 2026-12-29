@@ -604,8 +604,13 @@ export async function analyzeJobWithOllama(jobId: string, ownerId: string) {
       .replace(/```json/gi, '')
       .replace(/```/g, '')
       .trim();
-    const obj = JSON.parse(cleaned) as { clips?: unknown[]; candidates?: unknown[] };
-    const arr = obj.clips || obj.candidates || [];
+    let obj: { clips?: unknown[]; candidates?: unknown[] } | null = null;
+    try {
+      obj = JSON.parse(cleaned) as { clips?: unknown[]; candidates?: unknown[] };
+    } catch {
+      throw new PipelineConfigError('Could not parse clip candidates JSON from Ollama response.', 502);
+    }
+    const arr = obj?.clips || obj?.candidates || [];
     if (!Array.isArray(arr) || arr.length === 0) {
       throw new PipelineConfigError('Could not parse clip candidates JSON from Ollama response.', 502);
     }

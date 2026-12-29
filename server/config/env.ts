@@ -35,7 +35,7 @@ export const ENV = {
   GROQ_API_KEY: (process.env.GROQ_API_KEY || '').trim(),
   GROQ_MODEL: (process.env.GROQ_MODEL || 'llama-3.3-70b-versatile').trim(),
   MISTRAL_API_KEY: (process.env.MISTRAL_API_KEY || '').trim(),
-  MISTRAL_MODEL: (process.env.MISTRAL_MODEL || 'mistral-small-latest').trim(),
+  MISTRAL_MODEL: (process.env.MISTRAL_MODEL || 'open-mistral-nemo').trim(),
   LOCAL_LLM_BASE_URL: (process.env.LOCAL_LLM_BASE_URL || 'http://localhost:11434/v1').trim(),
   PRIMARY_LOCAL_MODEL: (process.env.PRIMARY_LOCAL_MODEL || 'qwen3.5:4b').trim(),
   SECONDARY_LOCAL_MODEL: (

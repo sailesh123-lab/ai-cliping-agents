@@ -13,7 +13,7 @@ export const FREE_TEXT_MODELS = [
 
 export type FreeTextModel = (typeof FREE_TEXT_MODELS)[number];
 
-// In-memory cooldowns so rate-limited (429) or overloaded (503) models are skipped immediately
+// In-memory cooldowns so rate-limited (429), overloaded (503), or timed-out models are skipped immediately
 const cooldownUntil = new Map<string, number>();
 
 function isCoolingDown(model: string): boolean {
@@ -29,9 +29,15 @@ function isCoolingDown(model: string): boolean {
 function classifyTransientError(msg: string): { is429: boolean; is503: boolean; is404: boolean } {
   const lower = msg.toLowerCase();
   return {
-    is429: lower.includes('429') || lower.includes('rate limit') || lower.includes('quota') || lower.includes('too_many_requests'),
+    is429:
+      lower.includes('429') ||
+      lower.includes('rate limit') ||
+      lower.includes('quota') ||
+      lower.includes('too_many_requests'),
     is503:
       lower.includes('503') ||
+      lower.includes('502') ||
+      lower.includes('504') ||
       lower.includes('high demand') ||
       lower.includes('unavailable') ||
       lower.includes('overloaded') ||
@@ -48,6 +54,7 @@ export interface GeminiInteractionParams {
   tools?: Array<Record<string, unknown>>;
   thinking_level?: 'minimal' | 'low' | 'medium' | 'high';
   preferredModels?: readonly string[];
+  /** Total wall-clock timeout budget shared across all fallback models (prevents proxy 502s). */
   timeoutMs?: number;
 }
 
@@ -66,11 +73,25 @@ export async function runGeminiInteraction(
   const baseList = params.preferredModels?.length ? [...params.preferredModels] : [...FREE_TEXT_MODELS];
   const ready = baseList.filter((m) => !isCoolingDown(m));
   const candidates = ready.length > 0 ? ready : baseList;
-  const timeoutMs = Math.max(5000, params.timeoutMs ?? 28000);
+
+  // Enforce a shared total wall-clock budget so sequential model fallbacks never exceed gateway 502 timeouts
+  const totalBudgetMs = Math.min(Math.max(6000, params.timeoutMs ?? 24000), 25000);
+  const deadline = Date.now() + totalBudgetMs;
 
   let lastError: unknown;
 
-  for (const model of candidates) {
+  for (let i = 0; i < candidates.length; i++) {
+    const model = candidates[i];
+    const remainingMs = deadline - Date.now();
+    if (remainingMs < 3000) {
+      break;
+    }
+    const modelsLeft = candidates.length - i;
+    const attemptTimeoutMs =
+      modelsLeft === 1
+        ? remainingMs
+        : Math.max(5000, Math.min(remainingMs - 2000, Math.floor(totalBudgetMs / Math.max(1.5, modelsLeft * 0.85))));
+
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const payload: Record<string, unknown> = {
@@ -99,10 +120,13 @@ export async function runGeminiInteraction(
       const interactionPromise = ai.interactions.create(
         payload as unknown as Parameters<typeof ai.interactions.create>[0]
       );
+      // Prevent unhandled rejections if the request finishes/fails after losing Promise.race
+      interactionPromise.catch(() => undefined);
+
       const timeoutPromise = new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
-          reject(new Error(`Gemini ${model} timed out after ${Math.round(timeoutMs / 1000)}s`));
-        }, timeoutMs);
+          reject(new Error(`Gemini ${model} timed out after ${Math.round(attemptTimeoutMs / 1000)}s`));
+        }, attemptTimeoutMs);
       });
 
       const interaction = await Promise.race([interactionPromise, timeoutPromise]);
@@ -117,8 +141,8 @@ export async function runGeminiInteraction(
         continue;
       }
       if (is503) {
-        cooldownUntil.set(model, Date.now() + 45 * 1000);
-        console.warn(`[geminiRunner] ${model} busy/timeout (${msg.slice(0, 60)}); cooling down 45s and trying next model.`);
+        cooldownUntil.set(model, Date.now() + 90 * 1000);
+        console.warn(`[geminiRunner] ${model} busy/timeout (${msg.slice(0, 60)}); cooling down 90s and trying next model.`);
         continue;
       }
       if (is404) {
@@ -133,5 +157,5 @@ export async function runGeminiInteraction(
 
   throw lastError instanceof Error
     ? lastError
-    : new Error('All free-tier Gemini models are currently rate-limited. Retry shortly or connect Colab 15 GB MCP / local Ollama.');
+    : new Error('Gemini timed out while overloaded. Please retry in a moment.');
 }

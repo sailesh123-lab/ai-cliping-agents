@@ -59,25 +59,11 @@ export function ApiConnectionsView() {
       purpose: 'Hindi/Hinglish audio transcription (gemini-3.5-transcribe) & fallback clip analysis.',
     },
     {
-      key: 'groq',
-      label: 'Groq API (Llama 3.3 + Whisper v3 Turbo)',
-      envVar: 'GROQ_API_KEY',
-      configured: Boolean(integrations?.groqConfigured),
-      purpose: 'Fast cloud inference & fallback for Hook Timeline analysis and audio transcription.',
-    },
-    {
-      key: 'mistral',
-      label: 'Mistral AI API (Fast Backup)',
-      envVar: 'MISTRAL_API_KEY',
-      configured: Boolean(integrations?.mistralConfigured),
-      purpose: 'Automatic third-tier backup (Gemini → Groq → Mistral) to keep the live site working during rate limits.',
-    },
-    {
       key: 'kokoro_tts',
-      label: 'Kokoro / TTS.ai (Default Voiceover)',
-      envVar: 'KOKORO_TTS_URL / TTS_AI_API_KEY',
+      label: 'Kokoro / TTS.ai (Optional Voiceover)',
+      envVar: 'Optional — Gemini TTS works by default',
       configured: Boolean(integrations?.kokoroConfigured),
-      purpose: 'Natural-sounding story voiceovers (defaults to Kokoro/TTS.ai when set, with automatic Gemini TTS fallback).',
+      purpose: 'Optional custom voiceover server. If not added, natural Gemini voiceovers still work automatically.',
     },
     {
       key: 'pollinations',
@@ -152,11 +138,11 @@ export function ApiConnectionsView() {
       <div className="glass-card rounded-2xl p-5 flex items-start gap-3">
         <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
         <div className="space-y-1 text-[13px] text-slate-300">
-          <div className="font-semibold text-white">Server-Side Secret Protection</div>
+          <div className="font-semibold text-white">No Extra Keys Required</div>
           <p className="text-slate-400">
-            API keys are never stored in browser inputs or exposed to frontend code. Configure
-            secrets in AI Studio Settings &gt; Secrets (or inside your local <code className="font-mono text-purple-300">.env</code> file
-            when running in VS Code) and use the live connection tests below.
+            The studio runs right away using built-in Gemini, free Pollinations AI images, built-in
+            Hook Timeline analysis, FFmpeg, and browser video export — no Groq or Mistral keys are
+            needed.
           </p>
         </div>
       </div>

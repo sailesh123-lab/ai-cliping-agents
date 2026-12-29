@@ -18,8 +18,12 @@ services:
         sync: false
       - key: GROQ_API_KEY
         sync: false
+      - key: GROQ_MODEL
+        value: llama-3.3-70b-versatile
       - key: MISTRAL_API_KEY
         sync: false
+      - key: MISTRAL_MODEL
+        value: open-mistral-nemo
       - key: YOUTUBE_API_KEY
         sync: false
       - key: TAVILY_API_KEY
@@ -28,11 +32,17 @@ services:
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
+      - key: DEV_OWNER_ID
+        sync: false
+      - key: OLLAMA_BASE_URL
+        sync: false
       - key: KOKORO_TTS_URL
         sync: false
       - key: TTS_AI_API_KEY
         sync: false
       - key: POLLINATIONS_API_KEY
+        sync: false
+      - key: KLING_API_KEY
         sync: false
       - key: KLING_ACCESS_KEY
         sync: false
