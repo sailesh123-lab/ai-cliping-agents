@@ -229,19 +229,16 @@ export function listFreeImageModels(): FreeImageModelInfo[] {
   return [
     {
       id: 'auto_best_free',
-      label: 'Auto Best AI Art (Smart Cascade — Recommended)',
+      label: 'Auto Best AI Art (Real Photo / FLUX Cascade — Recommended)',
       provider: 'Smart Cascade',
       costNote: hfConfigured
-        ? 'HF FLUX.1 + Gemini AI Art Ready'
-        : geminiConfigured
-        ? '100% Free · Gemini 2D Art + HF Auto Failover'
-        : 'Free Auto Cascade',
+        ? 'HF FLUX.1 + Pollinations Real AI Ready'
+        : '100% Free · Pollinations FLUX + HF ZeroGPU',
       configured: true,
       featured: true,
-      description: hfConfigured
-        ? 'Automatically renders flagship 768×1344 FLUX.1 / Z-Image-Turbo HD art via HF_TOKEN with Gemini AI 2D failover so no scene ever fails.'
-        : 'Tries free Hugging Face ZeroGPU first and seamlessly uses Gemini AI Custom 2D Illustrator (HD vector scene art) so every scene renders cleanly.',
-      speedNote: '~3–8s',
+      description:
+        'Prioritizes real photorealistic & cinematic AI image models (HF FLUX.1 → Pollinations FLUX → HF ZeroGPU Space) before ever falling back to vector SVG.',
+      speedNote: '~4–12s',
     },
     {
       id: 'gemini_svg_art',
@@ -444,6 +441,10 @@ export function listFreeImageModels(): FreeImageModelInfo[] {
 
 export function enhancePrompt(rawPrompt: string, artStyle: string, _language?: LanguageOption): string {
   const styleHint: Record<string, string> = {
+    cinematic_photo:
+      'hyper-detailed 35mm cinematic photograph, shot on ARRI Alexa 35, natural realistic skin and fabric textures, dramatic volumetric lighting, subtle film grain, rich cinema color grading, shallow depth of field, tack-sharp focus, photorealistic, not cartoon, not illustration, not anime',
+    unreal_3d:
+      'ultra-detailed Unreal Engine 5 cinematic 3D render, ray-traced global illumination, dramatic studio rim lighting, realistic PBR textures, AAA movie trailer quality, crisp depth of field, not flat 2D cartoon',
     comic_neon:
       'cinematic 2D graphic novel keyframe, dramatic neon rim lighting, rich cel shading, crisp ink linework, vibrant violet and electric cyan atmosphere, dynamic rule-of-thirds composition, ultra-detailed background',
     anime_sunset:
@@ -453,13 +454,13 @@ export function enhancePrompt(rawPrompt: string, artStyle: string, _language?: L
     minimal_flat:
       'polished modern editorial flat vector illustration, dynamic geometric composition, refined color harmony, crisp gradients, clean studio art direction',
     mystery_dark:
-      'cinematic graphic noir illustration, moody chiaroscuro lighting, rain-slicked reflections, dramatic shadows, glowing violet accent light, filmic composition, sharp detail',
+      'cinematic neo-noir thriller photograph, moody chiaroscuro lighting, rain-slicked street reflections, dramatic shadows, shallow depth of field, photorealistic film still',
     watercolor_story:
       'award-winning watercolor storybook illustration, luminous translucent washes, delicate ink outlines, warm golden highlights, charming rich atmosphere, crisp fine details',
     paper_cutout:
       'intricate layered 2D paper-cut shadowbox illustration, crisp soft depth shadows between layers, warm backlight, rich textured craft aesthetic, balanced composition',
   };
-  const suffix = styleHint[artStyle] || styleHint.comic_neon;
+  const suffix = styleHint[artStyle] || styleHint.cinematic_photo;
   return `${rawPrompt.trim()}, ${suffix}, expressive focal subject, vivid contrast, clean composition, no text, no captions, no watermark, no blurry artifacts`;
 }
 
@@ -915,7 +916,7 @@ export async function generateFreeSceneImage(params: {
     };
   }
 
-  // 0B. Smart Cascade ("auto_best_free"): HF_TOKEN Router -> HF ZeroGPU -> Gemini 2D Vector AI -> Pollinations
+  // 0B. Smart Cascade ("auto_best_free"): ALWAYS try real AI raster image models first (never jump straight to cartoon SVG)
   if (params.modelId === 'auto_best_free') {
     if (process.env.HF_TOKEN?.trim()) {
       for (const routerId of ['hf_flux_schnell', 'hf_z_image_turbo'] as const) {
@@ -937,7 +938,51 @@ export async function generateFreeSceneImage(params: {
       }
     }
 
-    if (process.env.HF_TOKEN?.trim() && Date.now() > hfZeroGpuCooldownUntil) {
+    // 1. Free real FLUX images via Pollinations AI (with gentle retry for burst limits)
+    if (Date.now() > pollinationsCooldownUntil) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const attemptSeed = attempt === 0 ? baseSeed : baseSeed + 517;
+          const url =
+            `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}` +
+            `?model=flux&width=${polWidth}&height=${polHeight}&seed=${attemptSeed}&nologo=true`;
+          const polHeaders: Record<string, string> = { 'User-Agent': 'Mozilla/5.0' };
+          if (process.env.POLLINATIONS_API_KEY?.trim()) {
+            polHeaders.Authorization = `Bearer ${process.env.POLLINATIONS_API_KEY.trim()}`;
+          }
+          const res = await fetch(url, {
+            headers: polHeaders,
+            signal: AbortSignal.timeout(30000),
+          });
+          const ct = res.headers.get('content-type') || '';
+          if (res.ok && ct.startsWith('image/')) {
+            const buf = Buffer.from(await res.arrayBuffer());
+            return {
+              ok: true,
+              modelUsed: 'pollinations_flux',
+              dataUrl: `data:${ct.split(';')[0]};base64,${buf.toString('base64')}`,
+              message: `Generated realistic ${polWidth}×${polHeight} AI image via Pollinations FLUX.`,
+            };
+          }
+          if ((res.status === 402 || res.status === 429 || res.status === 503) && attempt === 0) {
+            await new Promise((r) => setTimeout(r, 2500));
+            continue;
+          }
+          if (res.status === 402 || res.status === 429) {
+            pollinationsCooldownUntil = Date.now() + 90 * 1000;
+            break;
+          }
+        } catch {
+          if (attempt === 0) {
+            await new Promise((r) => setTimeout(r, 1500));
+            continue;
+          }
+        }
+      }
+    }
+
+    // 2. Free real FLUX.1 Schnell via Hugging Face ZeroGPU Space
+    if (Date.now() > hfZeroGpuCooldownUntil) {
       const spaceRes = await runHfGradioSpaceImage({
         modelId: 'hf_space_flux_schnell',
         prompt,
@@ -955,9 +1000,10 @@ export async function generateFreeSceneImage(params: {
           message: spaceRes.message,
         };
       }
-      hfZeroGpuCooldownUntil = Date.now() + 10 * 60 * 1000;
+      hfZeroGpuCooldownUntil = Date.now() + 3 * 60 * 1000;
     }
 
+    // 3. Last-resort Gemini vector illustration so the scene is never blank
     if (process.env.GEMINI_API_KEY?.trim()) {
       const gemRes = await generateGeminiVectorSceneArt({
         prompt: params.prompt,
@@ -969,39 +1015,8 @@ export async function generateFreeSceneImage(params: {
           ok: true,
           modelUsed: 'gemini_svg_art',
           dataUrl: gemRes.dataUrl,
-          message: gemRes.message,
+          message: `Real AI photo servers were busy — used backup vector illustration (${gemRes.message}).`,
         };
-      }
-    }
-
-    if (Date.now() > pollinationsCooldownUntil) {
-      try {
-        const url =
-          `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}` +
-          `?model=flux&width=${polWidth}&height=${polHeight}&seed=${baseSeed}&nologo=true`;
-        const polHeaders: Record<string, string> = { 'User-Agent': 'Mozilla/5.0' };
-        if (process.env.POLLINATIONS_API_KEY?.trim()) {
-          polHeaders.Authorization = `Bearer ${process.env.POLLINATIONS_API_KEY.trim()}`;
-        }
-        const res = await fetch(url, {
-          headers: polHeaders,
-          signal: AbortSignal.timeout(25000),
-        });
-        const ct = res.headers.get('content-type') || '';
-        if (res.ok && ct.startsWith('image/')) {
-          const buf = Buffer.from(await res.arrayBuffer());
-          return {
-            ok: true,
-            modelUsed: 'pollinations_flux',
-            dataUrl: `data:${ct.split(';')[0]};base64,${buf.toString('base64')}`,
-            message: `Generated ${polWidth}×${polHeight} art via Pollinations Free.`,
-          };
-        }
-        if (res.status === 402 || res.status === 429) {
-          pollinationsCooldownUntil = Date.now() + 10 * 60 * 1000;
-        }
-      } catch {
-        // Ignore transient Pollinations failure in auto cascade
       }
     }
 
@@ -1009,7 +1024,7 @@ export async function generateFreeSceneImage(params: {
       ok: false,
       modelUsed: 'builtin_canvas',
       message:
-        'External AI image providers are temporarily busy. Add a free HF_TOKEN in Settings > Secrets for unlimited FLUX.1 HD images; using upgraded Built-in 2D Engine for now.',
+        'Real AI image providers are temporarily busy. Wait a few seconds and retry scene generation.',
     };
   }
 
@@ -1399,7 +1414,7 @@ export async function generateBatchSceneImages(params: {
     }
   };
 
-  if (activeModel === 'gemini_svg_art' || (activeModel === 'auto_best_free' && !process.env.HF_TOKEN?.trim())) {
+  if (activeModel === 'gemini_svg_art') {
     await runGeminiBatch(params.prompts.map((_, i) => i));
     return { dataUrls, warnings, modelUsed: 'gemini_svg_art' };
   }
@@ -1416,14 +1431,23 @@ export async function generateBatchSceneImages(params: {
       dataUrls[0] = first.dataUrl;
       activeModel = first.modelUsed;
     } else {
-      if (activeModel !== 'auto_best_free') {
-        warnings.push(
-          `${activeModel} was unavailable (${first.message}); switched scenes to Gemini AI 2D Illustrator.`
-        );
+      warnings.push(
+        `${activeModel} was temporarily busy (${first.message}); trying real AI fallback.`
+      );
+      const fallbackTry = await generateFreeSceneImage({
+        modelId: 'hf_space_flux_schnell',
+        prompt: firstPrompt,
+        artStyle: params.artStyle,
+        aspectRatio: params.aspectRatio,
+      });
+      if (fallbackTry.ok && fallbackTry.dataUrl) {
+        dataUrls[0] = fallbackTry.dataUrl;
+        activeModel = fallbackTry.modelUsed;
+      } else {
+        activeModel = 'gemini_svg_art';
+        await runGeminiBatch(params.prompts.map((_, i) => i));
+        return { dataUrls, warnings, modelUsed: activeModel };
       }
-      activeModel = 'gemini_svg_art';
-      await runGeminiBatch(params.prompts.map((_, i) => i));
-      return { dataUrls, warnings, modelUsed: activeModel };
     }
   }
 
@@ -1437,7 +1461,7 @@ export async function generateBatchSceneImages(params: {
     return { dataUrls, warnings, modelUsed: 'gemini_svg_art' };
   }
 
-  // For HF Router / Space / Local SD, process remaining scenes sequentially (or pair-wise for HF_TOKEN Router)
+  // For HF Router with HF_TOKEN, parallelize remaining scenes
   if (activeModel.startsWith('hf_') && process.env.HF_TOKEN?.trim()) {
     await Promise.all(
       remainingIndices.map(async (idx) => {
@@ -1453,7 +1477,9 @@ export async function generateBatchSceneImages(params: {
       })
     );
   } else {
+    // Space requests slightly so free Pollinations FLUX does not trigger burst 402/429 limits
     for (const idx of remainingIndices) {
+      await new Promise((r) => setTimeout(r, activeModel === 'pollinations_flux' ? 2200 : 800));
       const res = await generateFreeSceneImage({
         modelId: activeModel,
         prompt: params.prompts[idx] || '',
@@ -1462,9 +1488,22 @@ export async function generateBatchSceneImages(params: {
       });
       if (res.ok && res.dataUrl) {
         dataUrls[idx] = res.dataUrl;
+      } else if (activeModel === 'pollinations_flux' && Date.now() > hfZeroGpuCooldownUntil) {
+        const spaceFallback = await generateFreeSceneImage({
+          modelId: 'hf_space_flux_schnell',
+          prompt: params.prompts[idx] || '',
+          artStyle: params.artStyle,
+          aspectRatio: params.aspectRatio,
+        });
+        if (spaceFallback.ok && spaceFallback.dataUrl) {
+          dataUrls[idx] = spaceFallback.dataUrl;
+          activeModel = spaceFallback.modelUsed;
+        } else {
+          hfZeroGpuCooldownUntil = Date.now() + 3 * 60 * 1000;
+          warnings.push(`Scene ${idx + 1}: ${res.message}`);
+        }
       } else {
-        await runGeminiBatch(remainingIndices.filter((r) => !dataUrls[r]));
-        break;
+        warnings.push(`Scene ${idx + 1}: ${res.message}`);
       }
     }
   }

@@ -337,6 +337,8 @@ export interface ColabMcpConfig {
 }
 
 export type StoryArtStyle =
+  | 'cinematic_photo'
+  | 'unreal_3d'
   | 'comic_neon'
   | 'anime_sunset'
   | 'pixel_retro'

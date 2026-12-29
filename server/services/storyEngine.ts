@@ -1,5 +1,6 @@
 import { execFile } from 'child_process';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
 import { GoogleGenAI } from '@google/genai';
@@ -661,23 +662,46 @@ async function synthesizeSceneWav(
   }
 }
 
+function getRenderProfile(aspectRatio: '9:16' | '16:9', requestedPreset?: string) {
+  const lowRam = os.totalmem() < 1600 * 1024 * 1024 || ENV.FFMPEG_PRESET === 'ultrafast';
+  if (lowRam) {
+    return {
+      width: aspectRatio === '9:16' ? 720 : 960,
+      height: aspectRatio === '9:16' ? 1280 : 540,
+      fps: 20,
+      preset: 'ultrafast',
+      threads: '1',
+      crf: '25',
+    };
+  }
+  return {
+    width: aspectRatio === '9:16' ? 1080 : 1280,
+    height: aspectRatio === '9:16' ? 1920 : 720,
+    fps: 25,
+    preset: requestedPreset || ENV.FFMPEG_PRESET || 'veryfast',
+    threads: '0',
+    crf: '23',
+  };
+}
+
 function buildZoompanFilter(
   motion: StoryCameraMotion,
   frames: number,
   width: number,
-  height: number
+  height: number,
+  fps = 25
 ): string {
-  const f = Math.max(25, frames);
+  const f = Math.max(fps, frames);
   switch (motion) {
     case 'zoom_out':
-      return `zoompan=z='if(lte(zoom,1.0),1.16,max(1.0,zoom-0.0018))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${f}:s=${width}x${height}:fps=25`;
+      return `zoompan=z='if(lte(zoom,1.0),1.16,max(1.0,zoom-0.0018))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${f}:s=${width}x${height}:fps=${fps}`;
     case 'pan_left':
-      return `zoompan=z='1.12':x='if(eq(on,1),(iw-iw/zoom),max(0,x-1.6))':y='ih/2-(ih/zoom/2)':d=${f}:s=${width}x${height}:fps=25`;
+      return `zoompan=z='1.12':x='if(eq(on,1),(iw-iw/zoom),max(0,x-1.6))':y='ih/2-(ih/zoom/2)':d=${f}:s=${width}x${height}:fps=${fps}`;
     case 'pan_right':
-      return `zoompan=z='1.12':x='min(iw-iw/zoom,x+1.6)':y='ih/2-(ih/zoom/2)':d=${f}:s=${width}x${height}:fps=25`;
+      return `zoompan=z='1.12':x='min(iw-iw/zoom,x+1.6)':y='ih/2-(ih/zoom/2)':d=${f}:s=${width}x${height}:fps=${fps}`;
     case 'zoom_in':
     default:
-      return `zoompan=z='min(zoom+0.0016,1.16)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${f}:s=${width}x${height}:fps=25`;
+      return `zoompan=z='min(zoom+0.0016,1.16)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${f}:s=${width}x${height}:fps=${fps}`;
   }
 }
 
@@ -702,8 +726,8 @@ export async function render2DStoryVideo(params: {
   narrationGenerated: boolean;
   voiceWarnings: string[];
 }> {
-  const width = params.aspectRatio === '9:16' ? 1080 : 1280;
-  const height = params.aspectRatio === '9:16' ? 1920 : 720;
+  const profile = getRenderProfile(params.aspectRatio, params.preset);
+  const { width, height, fps } = profile;
   const voiceEnabled = params.voiceEnabled !== false;
   const voiceStyle: StoryVoiceStyle = params.voiceStyle ?? 'energetic';
   const tempFiles: string[] = [];
@@ -717,7 +741,7 @@ export async function render2DStoryVideo(params: {
     for (let i = 0; i < params.scenes.length; i++) {
       if (cursor >= 90) break;
       const sc = params.scenes[i];
-      const base64 = sc.frameDataUrl.replace(/^data:image\/\w+;base64,/, '');
+      const base64 = sc.frameDataUrl.replace(/^data:image\/[a-z0-9+.-]+;base64,/i, '');
       const imgPath = path.join(TEMP_DIR, `${params.exportId}_f${i}.png`);
       fs.writeFileSync(imgPath, Buffer.from(base64, 'base64'));
       tempFiles.push(imgPath);
@@ -737,11 +761,11 @@ export async function render2DStoryVideo(params: {
 
       const rawDur = ttsDur ? Math.max(3, ttsDur + 0.35) : Math.max(3, sc.durationSec || 6);
       const dur = Math.min(rawDur, Math.max(2, 90 - cursor));
-      const frames = Math.round(dur * 25);
+      const frames = Math.round(dur * fps);
 
       const segPath = path.join(TEMP_DIR, `${params.exportId}_seg${i}.mp4`);
       tempFiles.push(segPath);
-      const zp = buildZoompanFilter(sc.cameraMotion, frames, width, height);
+      const zp = buildZoompanFilter(sc.cameraMotion, frames, width, height, fps);
 
       const args = hasAudio
         ? [
@@ -759,9 +783,11 @@ export async function render2DStoryVideo(params: {
             '-c:v',
             'libx264',
             '-preset',
-            params.preset || 'veryfast',
+            profile.preset,
             '-crf',
-            '23',
+            profile.crf,
+            '-threads',
+            profile.threads,
             '-c:a',
             'aac',
             '-b:a',
@@ -790,13 +816,19 @@ export async function render2DStoryVideo(params: {
             '-c:v',
             'libx264',
             '-preset',
-            params.preset || 'veryfast',
+            profile.preset,
             '-crf',
-            '23',
+            profile.crf,
+            '-threads',
+            profile.threads,
             '-c:a',
             'aac',
             '-b:a',
             '96k',
+            '-ar',
+            '24000',
+            '-ac',
+            '1',
             '-shortest',
             segPath,
           ];
@@ -828,6 +860,8 @@ export async function render2DStoryVideo(params: {
     const filename = `${params.exportId}_2d_story_${params.aspectRatio.replace(':', 'x')}.mp4`;
     const outputPath = path.join(EXPORTS_DIR, filename);
 
+    // Stream-copy concat: all segments already share codec/resolution/audio format,
+    // avoiding a heavy second H.264 re-encode that causes Render 502/OOM kills at the final step.
     await execFileAsync(
       ENV.FFMPEG_PATH,
       [
@@ -838,25 +872,15 @@ export async function render2DStoryVideo(params: {
         '0',
         '-i',
         listPath,
-        '-c:v',
-        'libx264',
-        '-preset',
-        params.preset || 'veryfast',
-        '-crf',
-        '23',
-        '-pix_fmt',
-        'yuv420p',
+        '-c',
+        'copy',
         '-movflags',
         '+faststart',
-        '-c:a',
-        'aac',
-        '-b:a',
-        '128k',
         '-t',
         '90',
         outputPath,
       ],
-      { timeout: 240000 }
+      { timeout: 60000 }
     );
 
     const stat = fs.statSync(outputPath);
@@ -913,8 +937,8 @@ export async function renderCustomMediaVideo(params: {
   if (params.slides.length === 0) {
     throw new Error('Upload at least one image to create a video.');
   }
-  const width = params.aspectRatio === '9:16' ? 1080 : 1280;
-  const height = params.aspectRatio === '9:16' ? 1920 : 720;
+  const profile = getRenderProfile(params.aspectRatio, params.preset);
+  const { width, height, fps } = profile;
   const tempFiles: string[] = [];
   const segmentPaths: string[] = [];
   const subtitleSegments: TranscriptSegment[] = [];
@@ -956,11 +980,11 @@ export async function renderCustomMediaVideo(params: {
         ? Math.max(2, slideAudioDur + 0.15)
         : Math.max(1.5, Math.min(60, Number(slide.durationSec) || 5));
       const dur = Math.min(rawDur, Math.max(1, 180 - cursor));
-      const frames = Math.max(25, Math.round(dur * 25));
+      const frames = Math.max(fps, Math.round(dur * fps));
 
       const segPath = path.join(TEMP_DIR, `${params.exportId}_cseg${i}.mp4`);
       tempFiles.push(segPath);
-      const zp = buildZoompanFilter(slide.cameraMotion, frames, width, height);
+      const zp = buildZoompanFilter(slide.cameraMotion, frames, width, height, fps);
 
       // Build fit-mode preprocessing before zoompan so any image ratio looks crisp
       const filterComplex =
@@ -987,9 +1011,11 @@ export async function renderCustomMediaVideo(params: {
           '-c:v',
           'libx264',
           '-preset',
-          params.preset || 'veryfast',
+          profile.preset,
           '-crf',
-          '23',
+          profile.crf,
+          '-threads',
+          profile.threads,
           '-c:a',
           'aac',
           '-b:a',
@@ -1018,9 +1044,11 @@ export async function renderCustomMediaVideo(params: {
           '-c:v',
           'libx264',
           '-preset',
-          params.preset || 'veryfast',
+          profile.preset,
           '-crf',
-          '23',
+          profile.crf,
+          '-threads',
+          profile.threads,
           '-c:a',
           'aac',
           '-b:a',
@@ -1065,6 +1093,7 @@ export async function renderCustomMediaVideo(params: {
       const concatPath = path.join(TEMP_DIR, `${params.exportId}_ccat.mp4`);
       tempFiles.push(concatPath);
 
+      // Instant stream-copy concat avoids second H.264 re-encode / Render 502 OOM kill
       await execFileAsync(
         ENV.FFMPEG_PATH,
         [
@@ -1076,17 +1105,11 @@ export async function renderCustomMediaVideo(params: {
           '-i',
           listPath,
           '-c:v',
-          'libx264',
-          '-preset',
-          params.preset || 'veryfast',
-          '-crf',
-          '23',
-          '-pix_fmt',
-          'yuv420p',
+          'copy',
           '-an',
           concatPath,
         ],
-        { timeout: 180000 }
+        { timeout: 60000 }
       );
 
       const finalDur = Math.min(180, Math.max(cursor, fullAudioDur || cursor));
@@ -1135,6 +1158,7 @@ export async function renderCustomMediaVideo(params: {
       };
     }
 
+    // Instant stream-copy concat avoids second H.264 re-encode / Render 502 OOM kill
     await execFileAsync(
       ENV.FFMPEG_PATH,
       [
@@ -1145,20 +1169,10 @@ export async function renderCustomMediaVideo(params: {
         '0',
         '-i',
         listPath,
-        '-c:v',
-        'libx264',
-        '-preset',
-        params.preset || 'veryfast',
-        '-crf',
-        '23',
-        '-pix_fmt',
-        'yuv420p',
+        '-c',
+        'copy',
         '-movflags',
         '+faststart',
-        '-c:a',
-        'aac',
-        '-b:a',
-        '128k',
         '-t',
         '180',
         outputPath,

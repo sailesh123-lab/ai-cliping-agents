@@ -36,6 +36,8 @@ const NICHES = [
 ];
 
 const ART_STYLES: Array<{ value: StoryArtStyle; label: string }> = [
+  { value: 'cinematic_photo', label: 'Cinematic Realistic (Photo)' },
+  { value: 'unreal_3d', label: '3D Unreal Render' },
   { value: 'comic_neon', label: 'Comic Neon' },
   { value: 'anime_sunset', label: 'Anime Sunset' },
   { value: 'pixel_retro', label: 'Pixel Retro' },
@@ -69,7 +71,7 @@ export function ViralMonetizeView() {
   const [platformTarget, setPlatformTarget] = useState<ViralPlatformTarget>('both_short');
   const [monetizationGoal, setMonetizationGoal] = useState<MonetizationGoal>('adsense_rpm');
   const [language, setLanguage] = useState<LanguageOption>('hinglish');
-  const [artStyle, setArtStyle] = useState<StoryArtStyle>('comic_neon');
+  const [artStyle, setArtStyle] = useState<StoryArtStyle>('cinematic_photo');
   const [voice, setVoice] = useState<'Puck' | 'Charon' | 'Kore' | 'Fenrir'>('Puck');
   const [voiceStyle, setVoiceStyle] = useState<StoryVoiceStyle>('energetic');
   const [imageModels, setImageModels] = useState<FreeImageModelInfo[]>([]);

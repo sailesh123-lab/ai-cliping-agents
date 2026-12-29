@@ -113,6 +113,24 @@ function getStylePalette(style: StoryArtStyle, primary: string, accent: string) 
         rain: false,
         paperCut: true,
       };
+    case 'cinematic_photo':
+    case 'unreal_3d':
+      return {
+        skyTop: mixHex('#09090B', primary, 0.35),
+        skyMid: mixHex('#18181B', primary, 0.45),
+        skyBot: mixHex('#7C2D12', accent, 0.45),
+        outline: '#09090B',
+        silhouette: '#111114',
+        silhouetteFar: '#27272A',
+        glow: accent || '#F97316',
+        comicFrame: false,
+        scanlines: false,
+        stars: false,
+        sun: true,
+        watercolor: false,
+        rain: false,
+        paperCut: false,
+      };
     case 'comic_neon':
     default:
       return {

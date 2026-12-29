@@ -25,6 +25,8 @@ interface GeneratedHfItem {
 }
 
 const ART_STYLES: Array<{ value: StoryArtStyle; label: string }> = [
+  { value: 'cinematic_photo', label: 'Cinematic Realistic (Photo)' },
+  { value: 'unreal_3d', label: '3D Unreal Render' },
   { value: 'comic_neon', label: 'Comic Neon' },
   { value: 'anime_sunset', label: 'Anime Sunset' },
   { value: 'pixel_retro', label: 'Pixel Retro' },
@@ -71,7 +73,7 @@ export function HuggingFaceImageLab({
   const [hfModels, setHfModels] = useState<FreeImageModelInfo[]>([]);
   const [selectedModelId, setSelectedModelId] = useState<string>('hf_space_flux_schnell');
   const [prompt, setPrompt] = useState('');
-  const [artStyle, setArtStyle] = useState<StoryArtStyle>('comic_neon');
+  const [artStyle, setArtStyle] = useState<StoryArtStyle>('cinematic_photo');
   const [aspectRatio, setAspectRatio] = useState<'9:16' | '16:9'>('9:16');
   const [generating, setGenerating] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);

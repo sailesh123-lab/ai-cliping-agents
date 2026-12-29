@@ -59,6 +59,8 @@ const EXAMPLE_PROMPTS = [
 ];
 
 const ART_STYLES: Array<{ value: StoryArtStyle; label: string }> = [
+  { value: 'cinematic_photo', label: 'Cinematic Realistic (Photo)' },
+  { value: 'unreal_3d', label: '3D Unreal Render' },
   { value: 'comic_neon', label: 'Comic Neon' },
   { value: 'anime_sunset', label: 'Anime Sunset' },
   { value: 'pixel_retro', label: 'Pixel Retro' },
@@ -169,7 +171,7 @@ export function StoryStudioView() {
   // Generator controls
   const [prompt, setPrompt] = useState('');
   const [language, setLanguage] = useState<LanguageOption>('hinglish');
-  const [artStyle, setArtStyle] = useState<StoryArtStyle>('comic_neon');
+  const [artStyle, setArtStyle] = useState<StoryArtStyle>('cinematic_photo');
   const [targetDuration, setTargetDuration] = useState(30);
   const [voice, setVoice] = useState<StoryProject['voice']>('Puck');
   const [voiceStyle, setVoiceStyle] = useState<StoryVoiceStyle>('energetic');
@@ -190,7 +192,7 @@ export function StoryStudioView() {
   const activeStory = stories.find((s) => s.id === selectedId) ?? stories[0] ?? null;
   const [draftTitle, setDraftTitle] = useState('');
   const [draftScenes, setDraftScenes] = useState<StoryScene[]>([]);
-  const [draftArtStyle, setDraftArtStyle] = useState<StoryArtStyle>('comic_neon');
+  const [draftArtStyle, setDraftArtStyle] = useState<StoryArtStyle>('cinematic_photo');
   const [draftLanguage, setDraftLanguage] = useState<LanguageOption>('hinglish');
   const [draftVoice, setDraftVoice] = useState<StoryProject['voice']>('Puck');
   const [draftVoiceStyle, setDraftVoiceStyle] = useState<StoryVoiceStyle>('energetic');
@@ -199,7 +201,7 @@ export function StoryStudioView() {
 
   // AI image generation model state (defaults to Pollinations AI FLUX)
   const [imageModels, setImageModels] = useState<FreeImageModelInfo[]>([]);
-  const [selectedImageModel, setSelectedImageModel] = useState<string>('pollinations_flux');
+  const [selectedImageModel, setSelectedImageModel] = useState<string>('auto_best_free');
   const [autoGenerateImages, setAutoGenerateImages] = useState(true);
   const [generatingImgKey, setGeneratingImgKey] = useState<string | null>(null);
   const [generatingAllImgs, setGeneratingAllImgs] = useState(false);
@@ -208,10 +210,10 @@ export function StoryStudioView() {
     void listImageModels()
       .then((models) => {
         setImageModels(models);
-        if (models.some((m) => m.id === 'pollinations_flux')) {
-          setSelectedImageModel('pollinations_flux');
-        } else if (models.some((m) => m.id === 'auto_best_free')) {
+        if (models.some((m) => m.id === 'auto_best_free')) {
           setSelectedImageModel('auto_best_free');
+        } else if (models.some((m) => m.id === 'pollinations_flux')) {
+          setSelectedImageModel('pollinations_flux');
         }
       })
       .catch(() => {});
@@ -264,7 +266,7 @@ export function StoryStudioView() {
     let activeModel = selectedImageModel;
     try {
       for (let i = 0; i < draftScenes.length; i++) {
-        if (i > 0) await new Promise((r) => setTimeout(r, 450));
+        if (i > 0) await new Promise((r) => setTimeout(r, 2200));
         const scene = draftScenes[i];
         const promptText = (scene.visualDescription || scene.caption || scene.narration || '').trim();
         if (promptText.length < 3) continue;
@@ -275,12 +277,12 @@ export function StoryStudioView() {
           artStyle: draftArtStyle,
           aspectRatio: draftAspect,
         });
-        if (!res.ok && activeModel !== 'gemini_svg_art' && activeModel !== 'auto_best_free') {
+        if (!res.ok && activeModel !== 'auto_best_free') {
           toast(
-            `${activeModel} unavailable (${res.message}) — switching remaining scenes to Gemini 2D Illustrator.`,
+            `${activeModel} was busy — switching remaining scenes to Real Photo / FLUX Auto Cascade.`,
             'info'
           );
-          activeModel = 'gemini_svg_art';
+          activeModel = 'auto_best_free';
           res = await generateSceneImage({
             modelId: activeModel,
             prompt: promptText,
@@ -744,7 +746,7 @@ export function StoryStudioView() {
               className="w-full rounded-xl bg-[#0B0D13] border border-white/[0.1] px-3 py-2 text-[13px] text-white"
             >
               {imageModels.length === 0 ? (
-                <option value="pollinations_flux">Pollinations AI FLUX (Default — Free)</option>
+                <option value="auto_best_free">Auto Best Free (Real Photo / FLUX Cascade)</option>
               ) : (
                 imageModels.map((m) => (
                   <option key={m.id} value={m.id}>

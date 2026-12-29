@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { STORY_VOICE_OPTIONS, STORY_VOICE_STYLE_OPTIONS } from '../constants/voices';
 import { useStudio } from '../context/StudioContext';
+import { renderStoryInBrowser } from '../utils/browserVideoRender';
 import { renderStorySceneToDataUrl } from '../utils/storyCanvas';
 import type {
   FreeImageModelInfo,
@@ -30,6 +31,8 @@ interface UploadedImageItem {
 }
 
 const ART_STYLES: Array<{ value: StoryArtStyle; label: string }> = [
+  { value: 'cinematic_photo', label: 'Cinematic Realistic (Photo)' },
+  { value: 'unreal_3d', label: '3D Unreal Render' },
   { value: 'comic_neon', label: 'Comic Neon' },
   { value: 'anime_sunset', label: 'Anime Sunset' },
   { value: 'pixel_retro', label: 'Pixel Retro' },
@@ -78,7 +81,7 @@ export function AutoVideoCreator() {
   const [audioDuration, setAudioDuration] = useState<number | null>(null);
 
   const [language, setLanguage] = useState<LanguageOption>('hinglish');
-  const [artStyle, setArtStyle] = useState<StoryArtStyle>('comic_neon');
+  const [artStyle, setArtStyle] = useState<StoryArtStyle>('cinematic_photo');
   const [targetDuration, setTargetDuration] = useState(30);
   const [voice, setVoice] = useState<StoryProject['voice']>('Puck');
   const [voiceStyle, setVoiceStyle] = useState<StoryVoiceStyle>('energetic');
@@ -274,46 +277,68 @@ export function AutoVideoCreator() {
         }))
       );
 
-      if (audioFile && (planned.mode === 'audio' || planned.mode === 'images_audio')) {
-        setStepText('Step 3 of 3 — Syncing scenes to your audio and exporting MP4...');
-        const renderForm = new FormData();
-        const slideMeta = renderedFrames.map((sc) => ({
-          caption: sc.caption,
-          cameraMotion: sc.cameraMotion,
-          durationSec: Math.max(1.5, Math.min(60, Number(sc.durationSec) || 5)),
-        }));
-        renderedFrames.forEach((sc, idx) => {
-          renderForm.append('images', dataUrlToBlob(sc.frameDataUrl), `scene_${idx + 1}.png`);
-        });
-        renderForm.append('audio', audioFile, audioFile.name);
-        renderForm.append(
-          'metadata',
-          JSON.stringify({
-            title: planned.story.title,
+      try {
+        if (audioFile && (planned.mode === 'audio' || planned.mode === 'images_audio')) {
+          setStepText('Step 3 of 3 — Syncing scenes to your audio and exporting MP4...');
+          const renderForm = new FormData();
+          const slideMeta = renderedFrames.map((sc) => ({
+            caption: sc.caption,
+            cameraMotion: sc.cameraMotion,
+            durationSec: Math.max(1.5, Math.min(60, Number(sc.durationSec) || 5)),
+          }));
+          renderedFrames.forEach((sc, idx) => {
+            renderForm.append('images', dataUrlToBlob(sc.frameDataUrl), `scene_${idx + 1}.png`);
+          });
+          renderForm.append('audio', audioFile, audioFile.name);
+          renderForm.append(
+            'metadata',
+            JSON.stringify({
+              title: planned.story.title,
+              aspectRatio,
+              fitMode: 'cover',
+              syncToAudio: true,
+              slides: slideMeta,
+            })
+          );
+          await renderCustomStory(renderForm);
+        } else {
+          setStepText(`Step 3 of 3 — Generating ${voice} voice narration and exporting MP4...`);
+          const res = await renderStory(planned.story.id, {
+            voice,
+            voiceStyle,
+            voiceEnabled: true,
             aspectRatio,
-            fitMode: 'cover',
-            syncToAudio: true,
-            slides: slideMeta,
-          })
-        );
-        await renderCustomStory(renderForm);
-      } else {
-        setStepText(`Step 3 of 3 — Generating ${voice} voice narration and exporting MP4...`);
-        const res = await renderStory(planned.story.id, {
-          voice,
-          voiceStyle,
-          voiceEnabled: true,
-          aspectRatio,
-          language,
-          scenes: renderedFrames,
-        });
-        if ((res?.voiceWarnings?.length ?? 0) > 0) {
-          collectedWarnings.push(...res.voiceWarnings);
-          setWarnings(collectedWarnings);
+            language,
+            scenes: renderedFrames,
+          });
+          if ((res?.voiceWarnings?.length ?? 0) > 0) {
+            collectedWarnings.push(...res.voiceWarnings);
+            setWarnings(collectedWarnings);
+          }
         }
+        navigate('/exports');
+      } catch (renderErr) {
+        const msg = renderErr instanceof Error ? renderErr.message : 'Video export failed.';
+        const shouldFallback = /502|503|504|ffmpeg|timeout|timed out|unavailable|memory|failed to fetch/i.test(msg);
+        if (shouldFallback && renderedFrames.length > 0) {
+          toast('Cloud render hit server limit (502/503) — rendering directly in your browser...', 'info');
+          const out = await renderStoryInBrowser({
+            title: planned.story.title || 'story-video',
+            aspectRatio,
+            scenes: renderedFrames,
+            onProgress: (label) => setStepText(label),
+          });
+          const dlUrl = URL.createObjectURL(out.blob);
+          const a = document.createElement('a');
+          a.href = dlUrl;
+          a.download = out.filename;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(dlUrl), 4000);
+          toast(`Downloaded ${out.filename} via browser renderer!`, 'success');
+          return;
+        }
+        throw renderErr;
       }
-
-      navigate('/exports');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Automatic video creation failed.';
       setErrorMsg(msg);

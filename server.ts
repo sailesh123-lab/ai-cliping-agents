@@ -1572,8 +1572,8 @@ app.post('/api/stories/storyboard', async (req, res) => {
     prompt: z.string().trim().min(5).max(1200),
     language: z.enum(['hindi', 'hinglish', 'english', 'auto']).default('hinglish'),
     artStyle: z
-      .enum(['comic_neon', 'anime_sunset', 'pixel_retro', 'minimal_flat', 'mystery_dark', 'watercolor_story', 'paper_cutout'])
-      .default('comic_neon'),
+      .enum(['cinematic_photo', 'unreal_3d', 'comic_neon', 'anime_sunset', 'pixel_retro', 'minimal_flat', 'mystery_dark', 'watercolor_story', 'paper_cutout'])
+      .default('cinematic_photo'),
     targetDurationSec: z.number().min(15).max(90).default(30),
     voice: z.enum(STORY_VOICE_IDS).default('Puck'),
     voiceStyle: z.enum(STORY_VOICE_STYLE_IDS).default('energetic'),
@@ -1676,7 +1676,7 @@ app.post('/api/stories/generate-image', async (req, res) => {
   const schema = z.object({
     modelId: z.enum(FREE_IMAGE_MODEL_IDS),
     prompt: z.string().trim().min(3).max(800),
-    artStyle: z.string().default('comic_neon'),
+    artStyle: z.string().default('cinematic_photo'),
     aspectRatio: z.enum(['9:16', '16:9']).default('9:16'),
     seed: z.number().int().optional(),
   });
@@ -1706,7 +1706,7 @@ app.put('/api/stories/:id', (req, res) => {
   if (['hindi', 'hinglish', 'english', 'auto'].includes(req.body.language)) {
     story.language = req.body.language as LanguageOption;
   }
-  if (['comic_neon', 'anime_sunset', 'pixel_retro', 'minimal_flat', 'mystery_dark', 'watercolor_story', 'paper_cutout'].includes(req.body.artStyle)) {
+  if (['cinematic_photo', 'unreal_3d', 'comic_neon', 'anime_sunset', 'pixel_retro', 'minimal_flat', 'mystery_dark', 'watercolor_story', 'paper_cutout'].includes(req.body.artStyle)) {
     story.artStyle = req.body.artStyle as StoryArtStyle;
   }
   if ((STORY_VOICE_IDS as readonly string[]).includes(req.body.voice)) {
@@ -1790,7 +1790,10 @@ app.post('/api/stories/:id/render', async (req, res) => {
       voiceEnabled: parsed.data.voiceEnabled,
       language: parsed.data.language as LanguageOption,
       scenes: parsed.data.scenes as Array<StoryScene & { frameDataUrl: string }>,
-      preset: store.settings.ffmpegPreset || 'veryfast',
+      preset:
+        ENV.FFMPEG_PRESET === 'ultrafast'
+          ? 'ultrafast'
+          : store.settings.ffmpegPreset || ENV.FFMPEG_PRESET || 'veryfast',
     });
 
     const exported: ExportedClip = {
@@ -1933,7 +1936,10 @@ app.post(
         syncToAudio: parsed.data.syncToAudio,
         fullAudioPath: fullAudioFile?.path,
         slides,
-        preset: store.settings.ffmpegPreset || 'veryfast',
+        preset:
+          ENV.FFMPEG_PRESET === 'ultrafast'
+            ? 'ultrafast'
+            : store.settings.ffmpegPreset || ENV.FFMPEG_PRESET || 'veryfast',
       });
 
       const exported: ExportedClip = {
@@ -2017,6 +2023,8 @@ app.post(
         language: z.enum(['hinglish', 'hindi', 'english', 'auto']).default('hinglish'),
         artStyle: z
           .enum([
+            'cinematic_photo',
+            'unreal_3d',
             'comic_neon',
             'anime_sunset',
             'pixel_retro',
@@ -2025,7 +2033,7 @@ app.post(
             'watercolor_story',
             'paper_cutout',
           ])
-          .default('comic_neon'),
+          .default('cinematic_photo'),
         targetDurationSec: z.number().min(15).max(60).default(30),
         voice: z.enum(STORY_VOICE_IDS).default('Puck'),
         voiceStyle: z
@@ -2190,8 +2198,8 @@ app.post('/api/growth/blueprint', async (req, res) => {
     monetizationGoal: z.enum(['adsense_rpm', 'tiktok_rewards', 'affiliate_product', 'sponsorship']).default('adsense_rpm'),
     language: z.enum(['hindi', 'hinglish', 'english', 'auto']).default('hinglish'),
     artStyle: z
-      .enum(['comic_neon', 'anime_sunset', 'pixel_retro', 'minimal_flat', 'mystery_dark', 'watercolor_story', 'paper_cutout'])
-      .default('comic_neon'),
+      .enum(['cinematic_photo', 'unreal_3d', 'comic_neon', 'anime_sunset', 'pixel_retro', 'minimal_flat', 'mystery_dark', 'watercolor_story', 'paper_cutout'])
+      .default('cinematic_photo'),
     targetDurationSec: z.number().min(15).max(90).optional(),
     autoGenerateImages: z.boolean().default(true),
     imageModelId: z.string().default('auto_best_free'),

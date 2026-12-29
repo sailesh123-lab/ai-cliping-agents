@@ -12,8 +12,9 @@ import {
   X,
 } from 'lucide-react';
 import { useStudio } from '../context/StudioContext';
+import { renderStoryInBrowser } from '../utils/browserVideoRender';
 import { renderCustomImageWithCaption } from '../utils/storyCanvas';
-import type { StoryCameraMotion } from '../types';
+import type { StoryCameraMotion, StoryScene } from '../types';
 
 interface CustomSlideItem {
   id: string;
@@ -221,8 +222,44 @@ export function CustomMediaStoryBuilder() {
         })
       );
 
-      await renderCustomStory(formData);
-      navigate('/exports');
+      try {
+        await renderCustomStory(formData);
+        navigate('/exports');
+      } catch (renderErr) {
+        const msg = renderErr instanceof Error ? renderErr.message : 'Failed to build video from your files.';
+        const shouldFallback = /502|503|504|ffmpeg|timeout|timed out|unavailable|memory|failed to fetch/i.test(msg);
+        if (shouldFallback && slides.length > 0) {
+          toast('Cloud render hit server limit (502/503) — rendering directly in your browser...', 'info');
+          const fallbackScenes: Array<StoryScene & { frameDataUrl: string }> = slides.map((s, idx) => ({
+            id: s.id,
+            sceneNumber: idx + 1,
+            narration: s.caption.trim(),
+            caption: s.caption.trim(),
+            visualDescription: '',
+            backgroundType: 'city',
+            characterPose: 'standing',
+            cameraMotion: s.cameraMotion,
+            primaryColor: '#111114',
+            accentColor: '#F97316',
+            durationSec: Math.max(1.5, Math.min(60, Number(s.durationSec) || 5)),
+            frameDataUrl: s.previewUrl,
+          }));
+          const out = await renderStoryInBrowser({
+            title: title.trim() || 'custom-story-video',
+            aspectRatio,
+            scenes: fallbackScenes,
+          });
+          const dlUrl = URL.createObjectURL(out.blob);
+          const a = document.createElement('a');
+          a.href = dlUrl;
+          a.download = out.filename;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(dlUrl), 4000);
+          toast(`Downloaded ${out.filename} via browser renderer!`, 'success');
+          return;
+        }
+        throw renderErr;
+      }
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed to build video from your files.', 'error');
     } finally {
