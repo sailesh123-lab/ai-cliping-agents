@@ -3,6 +3,10 @@ import { runGeminiInteraction } from './geminiRunner.ts';
 
 export const FREE_IMAGE_MODEL_IDS = [
   'auto_best_free',
+  'pollinations_flux_realism',
+  'hf_space_flux_krea',
+  'hf_space_realvisxl',
+  'hf_space_juggernaut_xl',
   'gemini_svg_art',
   'hf_space_flux_schnell',
   'hf_space_z_image_turbo',
@@ -229,16 +233,59 @@ export function listFreeImageModels(): FreeImageModelInfo[] {
   return [
     {
       id: 'auto_best_free',
-      label: 'Auto Best AI Art (Real Photo / FLUX Cascade — Recommended)',
+      label: 'Auto Best AI Art (Real Photo / FLUX-Realism Cascade — Recommended)',
       provider: 'Smart Cascade',
       costNote: hfConfigured
-        ? 'HF FLUX.1 + Pollinations Real AI Ready'
-        : '100% Free · Pollinations FLUX + HF ZeroGPU',
+        ? 'HF FLUX.1 + FLUX-Realism Ready'
+        : '100% Free · FLUX-Realism + Pollinations + HF ZeroGPU',
       configured: true,
       featured: true,
       description:
-        'Prioritizes real photorealistic & cinematic AI image models (HF FLUX.1 → Pollinations FLUX → HF ZeroGPU Space) before ever falling back to vector SVG.',
+        'Prioritizes ultra-realistic photography models (HF FLUX.1 → Pollinations FLUX-Realism → Pollinations FLUX → HF ZeroGPU Spaces) before ever falling back to vector SVG.',
       speedNote: '~4–12s',
+    },
+    {
+      id: 'pollinations_flux_realism',
+      label: 'Pollinations FLUX-Realism (Ultra-Photorealistic — Free)',
+      provider: 'Pollinations',
+      costNote: process.env.POLLINATIONS_API_KEY?.trim() ? 'Free + API Key Ready' : '100% Free · No API Key Required',
+      configured: true,
+      featured: true,
+      description:
+        'Best zero-key photorealistic model with automatic prompt enhancement for natural human faces, DSLR lighting, cars, and cinematic real-world scenes.',
+      speedNote: '~4–10s',
+    },
+    {
+      id: 'hf_space_flux_krea',
+      label: 'FLUX.1-Krea-dev (Ultra-Real Open-Source — HF Space)',
+      provider: 'Hugging Face Space',
+      costNote: hfConfigured ? 'Free · HF Token Authenticated' : 'Free · HF ZeroGPU Queue',
+      configured: true,
+      featured: true,
+      description:
+        'Black Forest Labs FLUX.1-Krea-dev — tuned specifically for natural, non-plastic photography with realistic film grain and skin detail.',
+      speedNote: '~10–25s',
+    },
+    {
+      id: 'hf_space_realvisxl',
+      label: 'RealVisXL V5.0 (DSLR Photo Realism — HF Space)',
+      provider: 'Hugging Face Space',
+      costNote: hfConfigured ? 'Free · HF Token Authenticated' : 'Free · HF ZeroGPU Queue',
+      configured: true,
+      featured: true,
+      description:
+        'Community favorite RealVisXL V5.0 for sharp DSLR portraits, street scenes, and dramatic movie stills.',
+      speedNote: '~10–25s',
+    },
+    {
+      id: 'hf_space_juggernaut_xl',
+      label: 'Juggernaut XL v9 (Cinematic Film — HF Space)',
+      provider: 'Hugging Face Space',
+      costNote: hfConfigured ? 'Free · HF Token Authenticated' : 'Free · HF ZeroGPU Queue',
+      configured: true,
+      description:
+        'RunDiffusion Juggernaut XL v9 for rich cinema lighting, moody realism, and deep depth-of-field shots.',
+      speedNote: '~12–28s',
     },
     {
       id: 'gemini_svg_art',
@@ -938,14 +985,14 @@ export async function generateFreeSceneImage(params: {
       }
     }
 
-    // 1. Free real FLUX images via Pollinations AI (with gentle retry for burst limits)
+    // 1. Free real photorealistic AI images via Pollinations FLUX-Realism (then FLUX)
     if (Date.now() > pollinationsCooldownUntil) {
-      for (let attempt = 0; attempt < 2; attempt++) {
+      const polModels = ['flux-realism', 'flux'] as const;
+      for (const polModel of polModels) {
         try {
-          const attemptSeed = attempt === 0 ? baseSeed : baseSeed + 517;
           const url =
             `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}` +
-            `?model=flux&width=${polWidth}&height=${polHeight}&seed=${attemptSeed}&nologo=true`;
+            `?model=${polModel}&width=${polWidth}&height=${polHeight}&seed=${baseSeed}&nologo=true&enhance=true`;
           const polHeaders: Record<string, string> = { 'User-Agent': 'Mozilla/5.0' };
           if (process.env.POLLINATIONS_API_KEY?.trim()) {
             polHeaders.Authorization = `Bearer ${process.env.POLLINATIONS_API_KEY.trim()}`;
@@ -957,26 +1004,23 @@ export async function generateFreeSceneImage(params: {
           const ct = res.headers.get('content-type') || '';
           if (res.ok && ct.startsWith('image/')) {
             const buf = Buffer.from(await res.arrayBuffer());
+            const modelUsed: FreeImageModelId =
+              polModel === 'flux-realism' ? 'pollinations_flux_realism' : 'pollinations_flux';
             return {
               ok: true,
-              modelUsed: 'pollinations_flux',
+              modelUsed,
               dataUrl: `data:${ct.split(';')[0]};base64,${buf.toString('base64')}`,
-              message: `Generated realistic ${polWidth}×${polHeight} AI image via Pollinations FLUX.`,
+              message: `Generated ultra-realistic ${polWidth}×${polHeight} image via Pollinations ${polModel === 'flux-realism' ? 'FLUX-Realism' : 'FLUX'}.`,
             };
           }
-          if ((res.status === 402 || res.status === 429 || res.status === 503) && attempt === 0) {
-            await new Promise((r) => setTimeout(r, 2500));
-            continue;
-          }
-          if (res.status === 402 || res.status === 429) {
-            pollinationsCooldownUntil = Date.now() + 90 * 1000;
-            break;
+          if (res.status === 402 || res.status === 429 || res.status === 503) {
+            await new Promise((r) => setTimeout(r, 2000));
+            if (polModel === 'flux') {
+              pollinationsCooldownUntil = Date.now() + 90 * 1000;
+            }
           }
         } catch {
-          if (attempt === 0) {
-            await new Promise((r) => setTimeout(r, 1500));
-            continue;
-          }
+          await new Promise((r) => setTimeout(r, 1200));
         }
       }
     }
@@ -1116,15 +1160,111 @@ export async function generateFreeSceneImage(params: {
     };
   }
 
-  // 3. Pollinations FLUX (free keyless, with 1 retry on transient rate-limit/timeout)
-  if (params.modelId === 'pollinations_flux') {
+  // 2.5 Photorealistic Open-Source HF ZeroGPU Spaces (FLUX.1-Krea-dev, RealVisXL V5.0, Juggernaut XL v9)
+  if (
+    params.modelId === 'hf_space_flux_krea' ||
+    params.modelId === 'hf_space_realvisxl' ||
+    params.modelId === 'hf_space_juggernaut_xl'
+  ) {
+    const neg = 'cartoon, anime, illustration, vector, 3d render, plastic skin, deformed, blurry, watermark, text';
+    const spaceCfg =
+      params.modelId === 'hf_space_flux_krea'
+        ? {
+            label: 'FLUX.1-Krea-dev',
+            base: 'https://black-forest-labs-flux-1-krea-dev.hf.space',
+            endpoint: 'infer',
+            data: [prompt, baseSeed, false, width, height, 4.5, 24],
+          }
+        : params.modelId === 'hf_space_realvisxl'
+        ? {
+            label: 'RealVisXL V5.0',
+            base: 'https://seawolf2357-realvisxl-v5.hf.space',
+            endpoint: 'generate',
+            data: ['REALVISXL V5.0', prompt, neg, true, '3840 x 2160', baseSeed, width, height, 3.0, 26, false, 1],
+          }
+        : {
+            label: 'Juggernaut XL v9',
+            base: 'https://artificialguybr-juggernaut-xl-free-demo.hf.space',
+            endpoint: 'run',
+            data: [
+              'RunDiffusion/Juggernaut-XL-v9',
+              prompt,
+              neg,
+              baseSeed,
+              width,
+              height,
+              7,
+              26,
+              'DPM++ 2M SDE Karras',
+              params.aspectRatio === '9:16' ? '896 x 1152' : '1152 x 896',
+            ],
+          };
+
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const hfTok = process.env.HF_TOKEN?.trim();
+      if (hfTok) headers.Authorization = `Bearer ${hfTok}`;
+      const callUrl = `${spaceCfg.base}/gradio_api/call/${spaceCfg.endpoint}`;
+      const startRes = await fetch(callUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ data: spaceCfg.data }),
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!startRes.ok) throw new Error(`HTTP ${startRes.status}`);
+      const { event_id: eventId } = (await startRes.json()) as { event_id?: string };
+      if (!eventId) throw new Error('No event_id returned');
+      const sseRes = await fetch(`${callUrl}/${encodeURIComponent(eventId)}`, {
+        headers: hfTok ? { Authorization: `Bearer ${hfTok}` } : {},
+        signal: AbortSignal.timeout(35000),
+      });
+      const sseText = await sseRes.text();
+      if (/event:\s*error/i.test(sseText)) {
+        throw new Error('ZeroGPU quota busy — try Pollinations FLUX-Realism or add free HF_TOKEN.');
+      }
+      const dataLine = sseText
+        .split('\n')
+        .filter((l) => l.startsWith('data:'))
+        .pop();
+      if (!dataLine) throw new Error('No image event returned');
+      const parsed = JSON.parse(dataLine.slice(5).trim()) as Array<{ url?: string; path?: string }>;
+      const imgMeta = Array.isArray(parsed) ? parsed[0] : undefined;
+      const imgUrl =
+        imgMeta?.url && imgMeta.url.startsWith(`${spaceCfg.base}/`)
+          ? imgMeta.url
+          : imgMeta?.path
+          ? `${spaceCfg.base}/gradio_api/file=${imgMeta.path}`
+          : '';
+      if (!imgUrl) throw new Error('No image URL returned');
+      const dataUrl = await fetchImageUrlAsDataUrl(
+        imgUrl,
+        hfTok ? { Authorization: `Bearer ${hfTok}` } : {}
+      );
+      return {
+        ok: true,
+        modelUsed: params.modelId,
+        dataUrl,
+        message: `Generated photorealistic image via ${spaceCfg.label}.`,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        modelUsed: params.modelId,
+        message: `${spaceCfg.label}: ${err instanceof Error ? err.message : 'Space unavailable.'}`,
+      };
+    }
+  }
+
+  // 3. Pollinations FLUX / FLUX-Realism (free keyless, with 1 retry on transient rate-limit/timeout)
+  if (params.modelId === 'pollinations_flux' || params.modelId === 'pollinations_flux_realism') {
+    const polModel = params.modelId === 'pollinations_flux_realism' ? 'flux-realism' : 'flux';
     let lastStatus = 0;
     let lastErrMsg = '';
     for (let attempt = 0; attempt < 2; attempt++) {
       const attemptSeed = attempt === 0 ? baseSeed : baseSeed + 777;
       const url =
         `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}` +
-        `?model=flux&width=${polWidth}&height=${polHeight}&seed=${attemptSeed}&nologo=true`;
+        `?model=${polModel}&width=${polWidth}&height=${polHeight}&seed=${attemptSeed}&nologo=true&enhance=true`;
       try {
         const polHeaders: Record<string, string> = { 'User-Agent': 'Mozilla/5.0' };
         if (process.env.POLLINATIONS_API_KEY?.trim()) {
@@ -1479,7 +1619,9 @@ export async function generateBatchSceneImages(params: {
   } else {
     // Space requests slightly so free Pollinations FLUX does not trigger burst 402/429 limits
     for (const idx of remainingIndices) {
-      await new Promise((r) => setTimeout(r, activeModel === 'pollinations_flux' ? 2200 : 800));
+      const isPollinations =
+        activeModel === 'pollinations_flux' || activeModel === 'pollinations_flux_realism';
+      await new Promise((r) => setTimeout(r, isPollinations ? 2200 : 800));
       const res = await generateFreeSceneImage({
         modelId: activeModel,
         prompt: params.prompts[idx] || '',
@@ -1488,7 +1630,7 @@ export async function generateBatchSceneImages(params: {
       });
       if (res.ok && res.dataUrl) {
         dataUrls[idx] = res.dataUrl;
-      } else if (activeModel === 'pollinations_flux' && Date.now() > hfZeroGpuCooldownUntil) {
+      } else if (isPollinations && Date.now() > hfZeroGpuCooldownUntil) {
         const spaceFallback = await generateFreeSceneImage({
           modelId: 'hf_space_flux_schnell',
           prompt: params.prompts[idx] || '',

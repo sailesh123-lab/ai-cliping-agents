@@ -218,7 +218,7 @@ interface StudioContextValue {
     voice: StoryProject['voice'];
     voiceStyle: StoryVoiceStyle;
     language: LanguageOption;
-  }) => Promise<{ audioBase64: string; mimeType: 'audio/wav'; voice: string }>;
+  }) => Promise<{ audioBase64: string; mimeType: 'audio/wav' | 'audio/mpeg'; voice: string }>;
   updateStory: (
     id: string,
     patch: Partial<
@@ -890,7 +890,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
 
   const previewStoryVoice = useCallback(
     async (payload: Parameters<StudioContextValue['previewStoryVoice']>[0]) => {
-      return apiJson<{ audioBase64: string; mimeType: 'audio/wav'; voice: string }>(
+      return apiJson<{ audioBase64: string; mimeType: 'audio/wav' | 'audio/mpeg'; voice: string }>(
         '/api/stories/voice-preview',
         {
           method: 'POST',
@@ -928,12 +928,18 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       if (state?.settings.automation?.autoDownloadToDevice) {
         triggerBrowserDownload(res.exported.downloadUrl, res.exported.filename);
       }
-      toast(
-        res.narrationGenerated
-          ? `2D Story MP4 with ${payload.voice} voice ready!`
-          : '2D Story MP4 rendered (voice track skipped or unavailable).',
-        res.narrationGenerated ? 'success' : 'info'
-      );
+      if (res.narrationGenerated) {
+        toast(`Story MP4 with ${payload.voice} voice ready!`, 'success');
+      } else if (payload.voiceEnabled) {
+        toast(
+          res.voiceWarnings[0]
+            ? `Video rendered without audio: ${res.voiceWarnings[0]}`
+            : 'Video rendered without audio (voice generation failed).',
+          'error'
+        );
+      } else {
+        toast('Story MP4 rendered (voice muted).', 'info');
+      }
       return res;
     },
     [refreshState, state?.settings.automation?.autoDownloadToDevice, toast]

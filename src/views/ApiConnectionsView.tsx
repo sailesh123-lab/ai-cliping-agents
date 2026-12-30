@@ -60,10 +60,10 @@ export function ApiConnectionsView() {
     },
     {
       key: 'kokoro_tts',
-      label: 'Kokoro / TTS.ai (Optional Voiceover)',
-      envVar: 'Optional — Gemini TTS works by default',
-      configured: Boolean(integrations?.kokoroConfigured),
-      purpose: 'Optional custom voiceover server. If not added, natural Gemini voiceovers still work automatically.',
+      label: 'Kokoro-82M (hexgrad/kokoro)',
+      envVar: 'Free built-in · Optional KOKORO_TTS_URL',
+      configured: true,
+      purpose: '14 open-source Kokoro-82M voices work free right out of the box (plus 17 Free Neural Hindi/English voices). Optionally set KOKORO_TTS_URL to use your own self-hosted Kokoro server.',
     },
     {
       key: 'pollinations',

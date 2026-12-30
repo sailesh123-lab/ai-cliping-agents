@@ -3,13 +3,18 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
-import { GoogleGenAI } from '@google/genai';
 import { ENV, EXPORTS_DIR, TEMP_DIR } from '../config/env.ts';
 import { newId } from '../config/store.ts';
 import { probeVideoFile, writeSubtitleFiles } from './ffmpeg.ts';
 import { transcribeAudioWithGemini } from './gemini.ts';
 import { runGeminiInteraction } from './geminiRunner.ts';
-import { isKokoroOrTtsAiConfigured, synthesizeWithKokoroOrTtsAi } from './kokoroTts.ts';
+import { synthesizeWithFreeNeuralTts } from './freeEdgeTts.ts';
+import {
+  isKokoroOrTtsAiConfigured,
+  isKokoroVoiceId,
+  synthesizeWithKokoroFreeSpace,
+  synthesizeWithKokoroOrTtsAi,
+} from './kokoroTts.ts';
 import type {
   LanguageOption,
   StoryArtStyle,
@@ -21,27 +26,7 @@ import type {
   TranscriptSegment,
 } from '../../src/types.ts';
 
-const VOICE_STYLE_PROMPTS: Record<StoryVoiceStyle, string> = {
-  energetic: 'Energetic, fast-paced, upbeat YouTube Shorts storyteller with crisp diction',
-  dramatic: 'Dramatic, cinematic narrator with expressive pauses and building tension',
-  funny: 'Playful, witty gaming creator tone with comedic timing and lively inflection',
-  calm: 'Warm, soothing, clear bedtime or reflective storyteller voice',
-  suspense: 'Low, mysterious, gripping suspense narrator pulling viewers into the twist',
-  hype_gamer: 'High-energy esports shoutcaster excited about every big gaming clutch and twist',
-  news_anchor: 'Crisp, authoritative breaking-news anchor delivering punchy headlines',
-  whisper_mystery: 'Soft, eerie, close-mic whispered storytelling tone building late-night suspense',
-  motivational: 'Inspiring, confident motivational speaker with warm power and steady rhythm',
-  kids_storybook: 'Cheerful, animated cartoon storybook narrator full of wonder and warmth',
-};
-
 const execFileAsync = promisify(execFile);
-
-// TTS requires v1beta
-const audioAi = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  apiVersion: 'v1beta',
-  httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-});
 
 export async function generate2DStoryboard(params: {
   prompt: string;
@@ -529,6 +514,138 @@ export async function generateStoryboardFromAudio(params: {
   };
 }
 
+// Subtle pitch/tempo shaping per voice when using the zero-key backup TTS engine
+const BACKUP_VOICE_FILTER: Record<string, { rateFactor: number; tempo: number }> = {
+  'en-US-AndrewMultilingualNeural': { rateFactor: 0.90, tempo: 1.14 },
+  'en-US-AvaMultilingualNeural': { rateFactor: 1.04, tempo: 0.99 },
+  'en-US-BrianMultilingualNeural': { rateFactor: 0.85, tempo: 1.20 },
+  'en-US-EmmaMultilingualNeural': { rateFactor: 1.00, tempo: 1.01 },
+  'hi-IN-MadhurNeural': { rateFactor: 0.87, tempo: 1.17 },
+  'hi-IN-SwaraNeural': { rateFactor: 1.02, tempo: 1.00 },
+  'en-IN-PrabhatNeural': { rateFactor: 0.88, tempo: 1.16 },
+  'en-IN-NeerjaNeural': { rateFactor: 1.03, tempo: 0.98 },
+  'en-IN-NeerjaExpressiveNeural': { rateFactor: 1.06, tempo: 0.99 },
+  'en-US-GuyNeural': { rateFactor: 0.89, tempo: 1.16 },
+  'en-US-ChristopherNeural': { rateFactor: 0.80, tempo: 1.23 },
+  'en-US-SteffanNeural': { rateFactor: 0.82, tempo: 1.20 },
+  'en-US-EricNeural': { rateFactor: 0.86, tempo: 1.16 },
+  'en-US-AriaNeural': { rateFactor: 1.05, tempo: 0.99 },
+  'en-US-JennyNeural': { rateFactor: 1.07, tempo: 0.96 },
+  'en-GB-OliverNeural': { rateFactor: 0.84, tempo: 1.18 },
+  'en-GB-HollieNeural': { rateFactor: 1.01, tempo: 0.98 },
+  Puck: { rateFactor: 0.90, tempo: 1.15 },
+  Charon: { rateFactor: 0.78, tempo: 1.24 },
+  Kore: { rateFactor: 1.00, tempo: 1.04 },
+  Fenrir: { rateFactor: 0.84, tempo: 1.24 },
+  Zephyr: { rateFactor: 1.08, tempo: 0.98 },
+  Leda: { rateFactor: 1.12, tempo: 0.94 },
+  Orus: { rateFactor: 0.81, tempo: 1.20 },
+  Aoede: { rateFactor: 1.03, tempo: 0.98 },
+  Callirrhoe: { rateFactor: 1.01, tempo: 0.96 },
+  Autonoe: { rateFactor: 1.06, tempo: 0.99 },
+  Enceladus: { rateFactor: 0.83, tempo: 1.15 },
+  Iapetus: { rateFactor: 0.88, tempo: 1.15 },
+  Umbriel: { rateFactor: 0.85, tempo: 1.12 },
+  Algieba: { rateFactor: 0.86, tempo: 1.14 },
+  Despina: { rateFactor: 1.05, tempo: 0.97 },
+  Erinome: { rateFactor: 1.02, tempo: 1.00 },
+  Algenib: { rateFactor: 0.75, tempo: 1.26 },
+  Rasalgethi: { rateFactor: 0.87, tempo: 1.12 },
+  Laomedeia: { rateFactor: 1.10, tempo: 0.97 },
+  Achernar: { rateFactor: 1.04, tempo: 0.94 },
+  Alnilam: { rateFactor: 0.82, tempo: 1.21 },
+  Schedar: { rateFactor: 0.89, tempo: 1.08 },
+  Gacrux: { rateFactor: 0.96, tempo: 1.01 },
+  Pulcherrima: { rateFactor: 1.09, tempo: 0.98 },
+  Achird: { rateFactor: 0.92, tempo: 1.09 },
+  Zubenelgenubi: { rateFactor: 0.88, tempo: 1.16 },
+  Vindemiatrix: { rateFactor: 1.02, tempo: 0.95 },
+  Sadachbia: { rateFactor: 0.93, tempo: 1.14 },
+  Sadaltager: { rateFactor: 0.84, tempo: 1.16 },
+  Sulafat: { rateFactor: 1.00, tempo: 1.00 },
+};
+
+function chunkSpeechText(text: string, maxLen = 170): string[] {
+  const cleaned = text.replace(/\s+/g, ' ').trim();
+  if (cleaned.length <= maxLen) return cleaned ? [cleaned] : [];
+  const words = cleaned.split(' ');
+  const chunks: string[] = [];
+  let cur = '';
+  for (const w of words) {
+    if ((cur + ' ' + w).trim().length <= maxLen) {
+      cur = (cur + ' ' + w).trim();
+    } else {
+      if (cur) chunks.push(cur);
+      cur = w.slice(0, maxLen);
+    }
+  }
+  if (cur) chunks.push(cur);
+  return chunks.slice(0, 8);
+}
+
+async function synthesizeBackupSpeechMp3(
+  text: string,
+  voice: StoryVoiceName,
+  language: LanguageOption
+): Promise<Buffer> {
+  const tl = language === 'hindi' || language === 'hinglish' ? 'hi' : 'en';
+  const chunks = chunkSpeechText(text);
+  if (chunks.length === 0) throw new Error('Empty narration text.');
+  const buffers: Buffer[] = [];
+  for (const chunk of chunks) {
+    const url =
+      `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(tl)}` +
+      `&q=${encodeURIComponent(chunk)}`;
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) {
+      throw new Error(`Backup TTS returned HTTP ${res.status}.`);
+    }
+    buffers.push(Buffer.from(await res.arrayBuffer()));
+  }
+  const rawMp3 = Buffer.concat(buffers);
+  const shaping = BACKUP_VOICE_FILTER[voice];
+  if (!shaping || (Math.abs(shaping.rateFactor - 1) < 0.01 && Math.abs(shaping.tempo - 1) < 0.01)) {
+    return rawMp3;
+  }
+
+  // Apply subtle voice-specific pitch/tempo shaping using FFmpeg so each voice feels distinct
+  const inFile = path.join(TEMP_DIR, `btts_in_${newId('v')}.mp3`);
+  const outFile = path.join(TEMP_DIR, `btts_out_${newId('v')}.mp3`);
+  try {
+    fs.writeFileSync(inFile, rawMp3);
+    const sr = 24000;
+    const asetrate = Math.round(sr * shaping.rateFactor);
+    const tempo = Math.max(0.5, Math.min(2.0, shaping.tempo)).toFixed(3);
+    await execFileAsync(
+      ENV.FFMPEG_PATH,
+      [
+        '-y',
+        '-i',
+        inFile,
+        '-af',
+        `asetrate=${asetrate},aresample=${sr},atempo=${tempo}`,
+        '-b:a',
+        '128k',
+        outFile,
+      ],
+      { timeout: 15000 }
+    );
+    return fs.readFileSync(outFile);
+  } catch {
+    return rawMp3;
+  } finally {
+    try {
+      if (fs.existsSync(inFile)) fs.unlinkSync(inFile);
+      if (fs.existsSync(outFile)) fs.unlinkSync(outFile);
+    } catch {
+      // Ignore cleanup error
+    }
+  }
+}
+
 export async function previewStoryVoice(params: {
   text: string;
   voice: StoryVoiceName;
@@ -540,7 +657,7 @@ export async function previewStoryVoice(params: {
     throw new Error('Enter narration text to preview the voice.');
   }
 
-  // 1. Default-first: Kokoro / TTS.ai when configured
+  // 1. Optional user-hosted Kokoro / TTS.ai when explicitly configured
   if (isKokoroOrTtsAiConfigured()) {
     try {
       const res = await synthesizeWithKokoroOrTtsAi({
@@ -555,58 +672,71 @@ export async function previewStoryVoice(params: {
         provider: 'kokoro_tts',
       };
     } catch (err) {
-      console.warn('Kokoro/TTS.ai preview failed, falling back to Gemini TTS:', err);
+      console.warn('Kokoro/TTS.ai preview failed, falling back:', err);
     }
   }
 
-  if (!process.env.GEMINI_API_KEY?.trim()) {
-    throw new Error(
-      'Configure KOKORO_TTS_URL / TTS_AI_API_KEY or GEMINI_API_KEY in Settings > Secrets for voiceover previews.'
-    );
-  }
-  const langTag = params.language === 'hindi' || params.language === 'hinglish' ? 'hi-IN' : 'en-US';
-  const styleDesc = VOICE_STYLE_PROMPTS[params.voiceStyle] || VOICE_STYLE_PROMPTS.energetic;
-
-  const interaction = await audioAi.interactions.create({
-    model: 'gemini-3.8-flash-lite-tts',
-    input: [
-      {
-        type: 'text',
+  // 2. Open-source hexgrad/Kokoro-82M via free ZeroGPU Space when a kokoro:* voice is picked
+  const hasDevanagari = /[\u0900-\u097F]/.test(clean);
+  if (isKokoroVoiceId(params.voice) && !hasDevanagari) {
+    try {
+      const kRes = await synthesizeWithKokoroFreeSpace({
         text: clean,
-        annotations: [
-          {
-            type: 'speech_metadata',
-            style: styleDesc,
-          },
-        ],
-      },
-    ],
-    response_format: { type: 'audio' },
-    generation_config: {
-      speech_config: [{ language: langTag, voice: params.voice }],
-    },
-    store: false,
-  });
-
-  const audioData = interaction.output_audio?.data;
-  if (!audioData) {
-    throw new Error('TTS returned no audio data. Try a shorter line or different voice.');
+        voice: params.voice,
+        voiceStyle: params.voiceStyle,
+        language: params.language,
+      });
+      return {
+        audioBase64: kRes.buffer.toString('base64'),
+        mimeType: kRes.mimeType,
+        voice: kRes.voiceUsed,
+        provider: 'kokoro_82m_free',
+      };
+    } catch (err) {
+      console.warn('Kokoro-82M free Space unavailable, falling back to Free Neural TTS:', err instanceof Error ? err.message : err);
+    }
   }
-  return { audioBase64: audioData, mimeType: 'audio/wav', voice: params.voice, provider: 'gemini_tts' };
+
+  // 3. Primary ZERO-KEY engine: Free Microsoft Edge Neural TTS (17 real studio voices, no Gemini)
+  try {
+    const neural = await synthesizeWithFreeNeuralTts({
+      text: clean,
+      voice: params.voice,
+      voiceStyle: params.voiceStyle,
+      language: params.language,
+    });
+    return {
+      audioBase64: neural.buffer.toString('base64'),
+      mimeType: neural.mimeType,
+      voice: neural.voiceUsed,
+      provider: 'free_neural_tts',
+    };
+  } catch (err) {
+    console.warn('Free Neural TTS unavailable, using backup free speech engine:', err instanceof Error ? err.message : err);
+  }
+
+  // 4. Final free zero-key backup speech engine
+  const backupBuf = await synthesizeBackupSpeechMp3(clean, params.voice, params.language);
+  return {
+    audioBase64: backupBuf.toString('base64'),
+    mimeType: 'audio/mpeg',
+    voice: params.voice,
+    provider: 'backup_tts',
+  };
 }
 
-async function synthesizeSceneWav(
+async function synthesizeSceneAudio(
   text: string,
   voice: StoryVoiceName,
   voiceStyle: StoryVoiceStyle,
   language: LanguageOption,
-  outPath: string
-): Promise<{ durationSec: number | null; warning?: string }> {
+  baseOutPath: string
+): Promise<{ audioPath: string | null; durationSec: number | null; warning?: string }> {
   if (!text.trim()) {
-    return { durationSec: null };
+    return { audioPath: null, durationSec: null };
   }
 
-  // 1. Default-first: Kokoro / TTS.ai when configured
+  // 1. Optional user-hosted Kokoro / TTS.ai when explicitly configured
   if (isKokoroOrTtsAiConfigured()) {
     try {
       const res = await synthesizeWithKokoroOrTtsAi({
@@ -614,51 +744,71 @@ async function synthesizeSceneWav(
         voice,
         language,
       });
+      const ext = res.mimeType === 'audio/mpeg' ? '.mp3' : '.wav';
+      const outPath = `${baseOutPath}${ext}`;
       fs.writeFileSync(outPath, res.buffer);
       const probe = await probeVideoFile(outPath);
-      return { durationSec: probe.durationSec > 0 ? probe.durationSec : null };
+      if (probe.durationSec > 0) {
+        return { audioPath: outPath, durationSec: probe.durationSec };
+      }
     } catch (err) {
-      console.warn('Kokoro/TTS.ai synthesis failed, falling back to Gemini TTS:', err);
+      console.warn('Kokoro/TTS.ai synthesis failed, falling back:', err);
     }
   }
 
-  if (!process.env.GEMINI_API_KEY?.trim()) {
-    return { durationSec: null, warning: 'Set KOKORO_TTS_URL / TTS_AI_API_KEY or GEMINI_API_KEY for TTS narration.' };
-  }
-  const langTag = language === 'hindi' || language === 'hinglish' ? 'hi-IN' : 'en-US';
-  const styleDesc = VOICE_STYLE_PROMPTS[voiceStyle] || VOICE_STYLE_PROMPTS.energetic;
-  try {
-    const interaction = await audioAi.interactions.create({
-      model: 'gemini-3.8-flash-lite-tts',
-      input: [
-        {
-          type: 'text',
-          text: text.trim(),
-          annotations: [
-            {
-              type: 'speech_metadata',
-              style: styleDesc,
-            },
-          ],
-        },
-      ],
-      response_format: { type: 'audio' },
-      generation_config: {
-        speech_config: [{ language: langTag, voice }],
-      },
-      store: false,
-    });
-    const audioData = interaction.output_audio?.data;
-    if (!audioData) {
-      return { durationSec: null, warning: 'Voice synthesis returned empty audio.' };
+  // 2. Open-source hexgrad/Kokoro-82M via free ZeroGPU Space when a kokoro:* voice is picked
+  const hasDevanagari = /[\u0900-\u097F]/.test(text);
+  if (isKokoroVoiceId(voice) && !hasDevanagari) {
+    try {
+      const kRes = await synthesizeWithKokoroFreeSpace({
+        text: text.trim(),
+        voice,
+        voiceStyle,
+        language,
+      });
+      const outPath = `${baseOutPath}.wav`;
+      fs.writeFileSync(outPath, kRes.buffer);
+      const probe = await probeVideoFile(outPath);
+      if (probe.durationSec > 0) {
+        return { audioPath: outPath, durationSec: probe.durationSec };
+      }
+    } catch (err) {
+      console.warn('Kokoro-82M free Space scene failed, falling back to Free Neural TTS:', err instanceof Error ? err.message : err);
     }
-    fs.writeFileSync(outPath, Buffer.from(audioData, 'base64'));
+  }
+
+  // 3. Free Microsoft Edge Neural TTS (17 real studio voices, no Gemini)
+  try {
+    const neural = await synthesizeWithFreeNeuralTts({
+      text: text.trim(),
+      voice,
+      voiceStyle,
+      language,
+    });
+    const outPath = `${baseOutPath}.mp3`;
+    fs.writeFileSync(outPath, neural.buffer);
     const probe = await probeVideoFile(outPath);
-    return { durationSec: probe.durationSec > 0 ? probe.durationSec : null };
+    if (probe.durationSec > 0) {
+      return { audioPath: outPath, durationSec: probe.durationSec };
+    }
+  } catch (err) {
+    console.warn('Free Neural TTS scene failed, using backup free speech engine:', err instanceof Error ? err.message : err);
+  }
+
+  // 4. Final free zero-key backup speech engine so videos never export silently
+  try {
+    const backupBuf = await synthesizeBackupSpeechMp3(text.trim(), voice, language);
+    const outPath = `${baseOutPath}.mp3`;
+    fs.writeFileSync(outPath, backupBuf);
+    const probe = await probeVideoFile(outPath);
+    if (probe.durationSec > 0) {
+      return { audioPath: outPath, durationSec: probe.durationSec };
+    }
+    return { audioPath: null, durationSec: null, warning: 'Backup voice audio had zero duration.' };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.warn('TTS narration fallback to silent clip segment:', msg);
-    return { durationSec: null, warning: msg };
+    console.warn('All free TTS engines failed for scene:', msg);
+    return { audioPath: null, durationSec: null, warning: msg };
   }
 }
 
@@ -746,17 +896,25 @@ export async function render2DStoryVideo(params: {
       fs.writeFileSync(imgPath, Buffer.from(base64, 'base64'));
       tempFiles.push(imgPath);
 
-      const wavPath = path.join(TEMP_DIR, `${params.exportId}_a${i}.wav`);
+      const baseAudioPath = path.join(TEMP_DIR, `${params.exportId}_a${i}`);
       let ttsDur: number | null = null;
+      let sceneAudioPath: string | null = null;
       if (voiceEnabled) {
-        const tts = await synthesizeSceneWav(sc.narration, params.voice, voiceStyle, params.language, wavPath);
+        const tts = await synthesizeSceneAudio(
+          sc.narration,
+          params.voice,
+          voiceStyle,
+          params.language,
+          baseAudioPath
+        );
         ttsDur = tts.durationSec;
+        sceneAudioPath = tts.audioPath;
         if (tts.warning) voiceWarnings.push(`Scene ${i + 1}: ${tts.warning}`);
       }
-      const hasAudio = Boolean(ttsDur && fs.existsSync(wavPath));
-      if (hasAudio) {
+      const hasAudio = Boolean(ttsDur && sceneAudioPath && fs.existsSync(sceneAudioPath));
+      if (hasAudio && sceneAudioPath) {
         anyTts = true;
-        tempFiles.push(wavPath);
+        tempFiles.push(sceneAudioPath);
       }
 
       const rawDur = ttsDur ? Math.max(3, ttsDur + 0.35) : Math.max(3, sc.durationSec || 6);
@@ -767,7 +925,9 @@ export async function render2DStoryVideo(params: {
       tempFiles.push(segPath);
       const zp = buildZoompanFilter(sc.cameraMotion, frames, width, height, fps);
 
-      const args = hasAudio
+      // Keep identical audio codec params (AAC LC 128k, 44.1kHz stereo) across ALL segments
+      // so stream-copy concat plays cleanly on every phone, browser, and social app.
+      const args = hasAudio && sceneAudioPath
         ? [
             '-y',
             '-loop',
@@ -775,7 +935,7 @@ export async function render2DStoryVideo(params: {
             '-i',
             imgPath,
             '-i',
-            wavPath,
+            sceneAudioPath,
             '-vf',
             `${zp},format=yuv420p`,
             '-t',
@@ -793,9 +953,9 @@ export async function render2DStoryVideo(params: {
             '-b:a',
             '128k',
             '-ar',
-            '24000',
+            '44100',
             '-ac',
-            '1',
+            '2',
             '-shortest',
             segPath,
           ]
@@ -808,7 +968,7 @@ export async function render2DStoryVideo(params: {
             '-f',
             'lavfi',
             '-i',
-            'anullsrc=channel_layout=mono:sample_rate=24000',
+            'anullsrc=channel_layout=stereo:sample_rate=44100',
             '-vf',
             `${zp},format=yuv420p`,
             '-t',
@@ -824,11 +984,11 @@ export async function render2DStoryVideo(params: {
             '-c:a',
             'aac',
             '-b:a',
-            '96k',
+            '128k',
             '-ar',
-            '24000',
+            '44100',
             '-ac',
-            '1',
+            '2',
             '-shortest',
             segPath,
           ];

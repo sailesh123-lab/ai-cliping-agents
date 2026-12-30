@@ -18,6 +18,7 @@ hookTimelineRouter.post('/hook-timeline/analyze', async (req, res) => {
     res.json(result);
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to analyze video URL.';
-    res.status(502).json({ error: message });
+    const status = /valid http|invalid url|please paste/i.test(message) ? 400 : 502;
+    res.status(status).json({ error: message });
   }
 });

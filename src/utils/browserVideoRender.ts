@@ -1,4 +1,4 @@
-import type { StoryScene } from '../types';
+import type { LanguageOption, StoryScene, StoryVoiceName, StoryVoiceStyle } from '../types';
 
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -32,17 +32,59 @@ function wrapCaptionLines(
   return lines.slice(0, 3);
 }
 
+function base64ToArrayBuffer(b64: string): ArrayBuffer {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes.buffer;
+}
+
+async function fetchSceneTtsBuffer(
+  audioCtx: AudioContext,
+  text: string,
+  voice: StoryVoiceName,
+  voiceStyle: StoryVoiceStyle,
+  language: LanguageOption
+): Promise<AudioBuffer | null> {
+  const clean = text.trim();
+  if (!clean) return null;
+  try {
+    const res = await fetch('/api/stories/voice-preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text: clean.slice(0, 450),
+        voice,
+        voiceStyle,
+        language,
+      }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { audioBase64?: string };
+    if (!data.audioBase64) return null;
+    const buf = base64ToArrayBuffer(data.audioBase64);
+    return await audioCtx.decodeAudioData(buf);
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Fallback renderer that compiles animated story scenes directly inside the browser
- * via HTML5 Canvas + MediaRecorder when a cloud server (like Render free tier)
- * returns 503 / runs out of memory / times out during FFmpeg encoding.
+ * Fallback renderer that compiles animated story scenes + real audio directly inside the browser
+ * via HTML5 Canvas + Web Audio API + MediaRecorder when a cloud server (like Render free tier)
+ * returns 502/503 / runs out of memory / times out during FFmpeg encoding.
  */
 export async function renderStoryInBrowser(params: {
   title: string;
   aspectRatio: '9:16' | '16:9';
   scenes: Array<StoryScene & { frameDataUrl: string }>;
+  voice?: StoryVoiceName;
+  voiceStyle?: StoryVoiceStyle;
+  voiceEnabled?: boolean;
+  language?: LanguageOption;
+  customAudioFile?: File | null;
   onProgress?: (label: string) => void;
-}): Promise<{ blob: Blob; filename: string; mimeType: string }> {
+}): Promise<{ blob: Blob; filename: string; mimeType: string; hasAudio: boolean }> {
   if (typeof window === 'undefined' || typeof MediaRecorder === 'undefined') {
     throw new Error('Browser video recording is not supported on this device.');
   }
@@ -64,48 +106,145 @@ export async function renderStoryInBrowser(params: {
     throw new Error('Generate at least one scene image before exporting video.');
   }
 
-  const loadedScenes = await Promise.all(
-    validScenes.map(async (scene) => ({
-      scene,
-      img: await loadImage(scene.frameDataUrl),
-      durationSec: Math.max(2, Math.min(15, Number(scene.durationSec) || 5)),
-    }))
-  );
+  // Decode scene images
+  const loadedImages = await Promise.all(validScenes.map((scene) => loadImage(scene.frameDataUrl)));
 
-  const mimeCandidates = [
-    'video/webm;codecs=vp9',
-    'video/webm;codecs=vp8',
-    'video/webm',
-    'video/mp4',
-  ];
+  // Prepare Web Audio mixer so exported video keeps full voiceover / uploaded audio
+  const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  let audioCtx: AudioContext | null = null;
+  let audioDest: MediaStreamAudioDestinationNode | null = null;
+  let customAudioBuffer: AudioBuffer | null = null;
+  const sceneAudioBuffers: Array<AudioBuffer | null> = validScenes.map(() => null);
+  let hasAudio = false;
+
+  const wantsAudio = Boolean(params.customAudioFile) || params.voiceEnabled !== false;
+  if (AudioCtx && wantsAudio) {
+    try {
+      audioCtx = new AudioCtx();
+      await audioCtx.resume().catch(() => {});
+      audioDest = audioCtx.createMediaStreamDestination();
+
+      if (params.customAudioFile) {
+        params.onProgress?.('Preparing audio track for browser export...');
+        const arr = await params.customAudioFile.arrayBuffer();
+        customAudioBuffer = await audioCtx.decodeAudioData(arr);
+        hasAudio = Boolean(customAudioBuffer);
+      } else if (params.voiceEnabled !== false) {
+        const useVoice = params.voice ?? 'en-US-AndrewMultilingualNeural';
+        const useStyle = params.voiceStyle ?? 'energetic';
+        const useLang = params.language ?? 'hinglish';
+        for (let i = 0; i < validScenes.length; i++) {
+          const narration = (validScenes[i].narration || '').trim();
+          if (!narration) continue;
+          params.onProgress?.(`Synthesizing voice ${i + 1}/${validScenes.length}...`);
+          const decoded = await fetchSceneTtsBuffer(audioCtx, narration, useVoice, useStyle, useLang);
+          if (decoded) {
+            sceneAudioBuffers[i] = decoded;
+            hasAudio = true;
+          }
+        }
+      }
+    } catch {
+      hasAudio = false;
+    }
+  }
+
+  const loadedScenes = validScenes.map((scene, i) => {
+    const ownDur = Math.max(2, Math.min(18, Number(scene.durationSec) || 5));
+    const ttsDur = sceneAudioBuffers[i]?.duration ?? 0;
+    const syncedCustomDur =
+      customAudioBuffer && validScenes.length > 0
+        ? Math.max(2, customAudioBuffer.duration / validScenes.length)
+        : 0;
+    return {
+      scene,
+      img: loadedImages[i],
+      audioBuffer: sceneAudioBuffers[i],
+      durationSec: customAudioBuffer
+        ? syncedCustomDur
+        : ttsDur > 0
+        ? Math.max(ownDur, ttsDur + 0.3)
+        : ownDur,
+    };
+  });
+
+  const mimeCandidates = hasAudio
+    ? [
+        'video/webm;codecs=vp9,opus',
+        'video/webm;codecs=vp8,opus',
+        'video/webm',
+        'video/mp4',
+      ]
+    : [
+        'video/webm;codecs=vp9',
+        'video/webm;codecs=vp8',
+        'video/webm',
+        'video/mp4',
+      ];
   const selectedMime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
-  const stream = canvas.captureStream(fps);
+  const canvasStream = canvas.captureStream(fps);
+  const combinedStream = new MediaStream([
+    ...canvasStream.getVideoTracks(),
+    ...(hasAudio && audioDest ? audioDest.stream.getAudioTracks() : []),
+  ]);
+
   const recorder = selectedMime
-    ? new MediaRecorder(stream, { mimeType: selectedMime, videoBitsPerSecond: 2_800_000 })
-    : new MediaRecorder(stream, { videoBitsPerSecond: 2_800_000 });
+    ? new MediaRecorder(combinedStream, {
+        mimeType: selectedMime,
+        videoBitsPerSecond: 2_800_000,
+        ...(hasAudio ? { audioBitsPerSecond: 128_000 } : {}),
+      })
+    : new MediaRecorder(combinedStream, { videoBitsPerSecond: 2_800_000 });
 
   const chunks: BlobPart[] = [];
   recorder.ondataavailable = (ev) => {
     if (ev.data && ev.data.size > 0) chunks.push(ev.data);
   };
 
+  const cleanup = () => {
+    canvasStream.getTracks().forEach((tr) => tr.stop());
+    combinedStream.getTracks().forEach((tr) => tr.stop());
+    if (audioCtx && audioCtx.state !== 'closed') {
+      void audioCtx.close().catch(() => {});
+    }
+  };
+
   const donePromise = new Promise<Blob>((resolve, reject) => {
     recorder.onstop = () => {
-      stream.getTracks().forEach((tr) => tr.stop());
+      cleanup();
       const mimeType = selectedMime || recorder.mimeType || 'video/webm';
       resolve(new Blob(chunks, { type: mimeType }));
     };
     recorder.onerror = () => {
-      stream.getTracks().forEach((tr) => tr.stop());
+      cleanup();
       reject(new Error('Browser video recording failed.'));
     };
   });
 
   recorder.start(250);
 
+  if (customAudioBuffer && audioCtx && audioDest) {
+    const src = audioCtx.createBufferSource();
+    src.buffer = customAudioBuffer;
+    src.connect(audioDest);
+    src.start(0);
+  }
+
   for (let i = 0; i < loadedScenes.length; i++) {
-    const { scene, img, durationSec } = loadedScenes[i];
-    params.onProgress?.(`Rendering scene ${i + 1}/${loadedScenes.length} in browser...`);
+    const { scene, img, audioBuffer, durationSec } = loadedScenes[i];
+    params.onProgress?.(
+      hasAudio
+        ? `Rendering scene ${i + 1}/${loadedScenes.length} with audio...`
+        : `Rendering scene ${i + 1}/${loadedScenes.length} in browser...`
+    );
+
+    if (!customAudioBuffer && audioBuffer && audioCtx && audioDest) {
+      const src = audioCtx.createBufferSource();
+      src.buffer = audioBuffer;
+      src.connect(audioDest);
+      src.start(0);
+    }
+
     const totalFrames = Math.round(durationSec * fps);
     const frameIntervalMs = 1000 / fps;
 
@@ -164,5 +303,6 @@ export async function renderStoryInBrowser(params: {
     blob,
     filename: `${safeBase}.${ext}`,
     mimeType: blob.type || 'video/webm',
+    hasAudio,
   };
 }

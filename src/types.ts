@@ -378,37 +378,7 @@ export interface StoryScene {
   customImageDataUrl?: string;
 }
 
-export type StoryVoiceName =
-  | 'Puck'
-  | 'Charon'
-  | 'Kore'
-  | 'Fenrir'
-  | 'Zephyr'
-  | 'Leda'
-  | 'Orus'
-  | 'Aoede'
-  | 'Callirrhoe'
-  | 'Autonoe'
-  | 'Enceladus'
-  | 'Iapetus'
-  | 'Umbriel'
-  | 'Algieba'
-  | 'Despina'
-  | 'Erinome'
-  | 'Algenib'
-  | 'Rasalgethi'
-  | 'Laomedeia'
-  | 'Achernar'
-  | 'Alnilam'
-  | 'Schedar'
-  | 'Gacrux'
-  | 'Pulcherrima'
-  | 'Achird'
-  | 'Zubenelgenubi'
-  | 'Vindemiatrix'
-  | 'Sadachbia'
-  | 'Sadaltager'
-  | 'Sulafat';
+export type StoryVoiceName = import('./constants/voices').StoryVoiceId;
 
 export type StoryVoiceStyle =
   | 'energetic'

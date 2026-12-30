@@ -248,6 +248,8 @@ export function CustomMediaStoryBuilder() {
             title: title.trim() || 'custom-story-video',
             aspectRatio,
             scenes: fallbackScenes,
+            customAudioFile: fullAudioFile,
+            voiceEnabled: false,
           });
           const dlUrl = URL.createObjectURL(out.blob);
           const a = document.createElement('a');
@@ -255,7 +257,12 @@ export function CustomMediaStoryBuilder() {
           a.download = out.filename;
           a.click();
           setTimeout(() => URL.revokeObjectURL(dlUrl), 4000);
-          toast(`Downloaded ${out.filename} via browser renderer!`, 'success');
+          toast(
+            out.hasAudio
+              ? `Downloaded ${out.filename} with your audio!`
+              : `Downloaded ${out.filename} (no audio attached).`,
+            out.hasAudio ? 'success' : 'info'
+          );
           return;
         }
         throw renderErr;

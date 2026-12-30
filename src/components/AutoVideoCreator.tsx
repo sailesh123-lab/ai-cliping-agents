@@ -83,7 +83,7 @@ export function AutoVideoCreator() {
   const [language, setLanguage] = useState<LanguageOption>('hinglish');
   const [artStyle, setArtStyle] = useState<StoryArtStyle>('cinematic_photo');
   const [targetDuration, setTargetDuration] = useState(30);
-  const [voice, setVoice] = useState<StoryProject['voice']>('Puck');
+  const [voice, setVoice] = useState<StoryProject['voice']>('en-US-AndrewMultilingualNeural');
   const [voiceStyle, setVoiceStyle] = useState<StoryVoiceStyle>('energetic');
   const [aspectRatio, setAspectRatio] = useState<'9:16' | '16:9'>('9:16');
   const [imageModels, setImageModels] = useState<FreeImageModelInfo[]>([]);
@@ -326,6 +326,11 @@ export function AutoVideoCreator() {
             title: planned.story.title || 'story-video',
             aspectRatio,
             scenes: renderedFrames,
+            customAudioFile: audioFile,
+            voice,
+            voiceStyle,
+            voiceEnabled: !audioFile,
+            language,
             onProgress: (label) => setStepText(label),
           });
           const dlUrl = URL.createObjectURL(out.blob);
@@ -334,7 +339,12 @@ export function AutoVideoCreator() {
           a.download = out.filename;
           a.click();
           setTimeout(() => URL.revokeObjectURL(dlUrl), 4000);
-          toast(`Downloaded ${out.filename} via browser renderer!`, 'success');
+          toast(
+            out.hasAudio
+              ? `Downloaded ${out.filename} with audio!`
+              : `Downloaded ${out.filename} (no audio track).`,
+            out.hasAudio ? 'success' : 'info'
+          );
           return;
         }
         throw renderErr;
@@ -533,17 +543,26 @@ export function AutoVideoCreator() {
           {detectedMode !== 'audio' && detectedMode !== 'images_audio' && (
             <>
               <label className="space-y-1 text-[12px] text-slate-400">
-                <span>AI Voiceover</span>
+                <span>Free Voiceover ({VOICES.length} Voices)</span>
                 <select
                   value={voice}
                   onChange={(e) => setVoice(e.target.value as StoryProject['voice'])}
                   className="w-full rounded-xl bg-[#0B0D13] border border-white/[0.1] px-3 py-2 text-[13px] text-white"
                 >
-                  {VOICES.map((v) => (
-                    <option key={v.value} value={v.value}>
-                      {v.label}
-                    </option>
-                  ))}
+                  <optgroup label="Kokoro-82M (Open-Source · Free)">
+                    {VOICES.filter((v) => v.group === 'Kokoro-82M (Open-Source)').map((v) => (
+                      <option key={v.value} value={v.value}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Free Neural (Hindi / Hinglish / EN)">
+                    {VOICES.filter((v) => v.group === 'Free Neural (HI / EN)').map((v) => (
+                      <option key={v.value} value={v.value}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </optgroup>
                 </select>
               </label>
 

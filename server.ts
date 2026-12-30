@@ -1575,7 +1575,7 @@ app.post('/api/stories/storyboard', async (req, res) => {
       .enum(['cinematic_photo', 'unreal_3d', 'comic_neon', 'anime_sunset', 'pixel_retro', 'minimal_flat', 'mystery_dark', 'watercolor_story', 'paper_cutout'])
       .default('cinematic_photo'),
     targetDurationSec: z.number().min(15).max(90).default(30),
-    voice: z.enum(STORY_VOICE_IDS).default('Puck'),
+    voice: z.enum(STORY_VOICE_IDS).default('en-US-AndrewMultilingualNeural'),
     voiceStyle: z.enum(STORY_VOICE_STYLE_IDS).default('energetic'),
     voiceEnabled: z.boolean().default(true),
     aspectRatio: z.enum(['9:16', '16:9']).default('9:16'),
@@ -1644,7 +1644,7 @@ app.post('/api/stories/storyboard', async (req, res) => {
 app.post('/api/stories/voice-preview', async (req, res) => {
   const schema = z.object({
     text: z.string().trim().min(1).max(450),
-    voice: z.enum(STORY_VOICE_IDS).default('Puck'),
+    voice: z.enum(STORY_VOICE_IDS).default('en-US-AndrewMultilingualNeural'),
     voiceStyle: z.enum(STORY_VOICE_STYLE_IDS).default('energetic'),
     language: z.enum(['hindi', 'hinglish', 'english', 'auto']).default('hinglish'),
   });
@@ -2035,7 +2035,7 @@ app.post(
           ])
           .default('cinematic_photo'),
         targetDurationSec: z.number().min(15).max(60).default(30),
-        voice: z.enum(STORY_VOICE_IDS).default('Puck'),
+        voice: z.enum(STORY_VOICE_IDS).default('en-US-AndrewMultilingualNeural'),
         voiceStyle: z
           .enum(STORY_VOICE_STYLE_IDS)
           .default('energetic'),
@@ -2204,7 +2204,7 @@ app.post('/api/growth/blueprint', async (req, res) => {
     autoGenerateImages: z.boolean().default(true),
     imageModelId: z.string().default('auto_best_free'),
     createStoryProject: z.boolean().default(true),
-    voice: z.enum(STORY_VOICE_IDS).default('Puck'),
+    voice: z.enum(STORY_VOICE_IDS).default('en-US-AndrewMultilingualNeural'),
     voiceStyle: z.enum(STORY_VOICE_STYLE_IDS).default('energetic'),
   });
   const parsed = schema.safeParse(req.body);
@@ -2297,7 +2297,7 @@ app.post('/api/growth/blueprints/:id/to-story', (req, res) => {
   }
   const voice = (STORY_VOICE_IDS as readonly string[]).includes(req.body?.voice)
     ? req.body.voice
-    : 'Puck';
+    : 'en-US-AndrewMultilingualNeural';
   const voiceStyle = (STORY_VOICE_STYLE_IDS as readonly string[]).includes(req.body?.voiceStyle)
     ? (req.body.voiceStyle as StoryVoiceStyle)
     : 'energetic';
@@ -2604,6 +2604,11 @@ app.get('/api/stories/kling-status/:taskId', async (req, res) => {
 // SaileshGPT Review-First Clipping Pipeline (Supabase Postgres + Ollama qwen3.5:4b)
 app.use('/api', pipelineRouter);
 app.use('/api', hookTimelineRouter);
+
+// Return structured JSON 404 for unknown /api/* routes instead of falling through to index.html
+app.all('/api/*', (req, res) => {
+  res.status(404).json({ error: `API route not found: ${req.method} ${req.path}` });
+});
 
 // Ensure multer/API middleware errors always return structured JSON rather than HTML
 app.use(

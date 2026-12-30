@@ -39,7 +39,7 @@ const EXAMPLE_PROMPTS = [
     label: 'GTA 6 Heist Twist (Hinglish)',
     prompt: 'Ek gamer ko GTA 6 ki secret mission mein apna hi purana friend rival bank robber mil jata hai aur aakhir mein twist aa jata hai.',
     language: 'hinglish' as LanguageOption,
-    artStyle: 'comic_neon' as StoryArtStyle,
+    artStyle: 'cinematic_photo' as StoryArtStyle,
     voiceStyle: 'energetic' as StoryVoiceStyle,
   },
   {
@@ -173,7 +173,7 @@ export function StoryStudioView() {
   const [language, setLanguage] = useState<LanguageOption>('hinglish');
   const [artStyle, setArtStyle] = useState<StoryArtStyle>('cinematic_photo');
   const [targetDuration, setTargetDuration] = useState(30);
-  const [voice, setVoice] = useState<StoryProject['voice']>('Puck');
+  const [voice, setVoice] = useState<StoryProject['voice']>('en-US-AndrewMultilingualNeural');
   const [voiceStyle, setVoiceStyle] = useState<StoryVoiceStyle>('energetic');
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [aspectRatio, setAspectRatio] = useState<'9:16' | '16:9'>('9:16');
@@ -194,7 +194,7 @@ export function StoryStudioView() {
   const [draftScenes, setDraftScenes] = useState<StoryScene[]>([]);
   const [draftArtStyle, setDraftArtStyle] = useState<StoryArtStyle>('cinematic_photo');
   const [draftLanguage, setDraftLanguage] = useState<LanguageOption>('hinglish');
-  const [draftVoice, setDraftVoice] = useState<StoryProject['voice']>('Puck');
+  const [draftVoice, setDraftVoice] = useState<StoryProject['voice']>('en-US-AndrewMultilingualNeural');
   const [draftVoiceStyle, setDraftVoiceStyle] = useState<StoryVoiceStyle>('energetic');
   const [draftVoiceEnabled, setDraftVoiceEnabled] = useState(true);
   const [draftAspect, setDraftAspect] = useState<'9:16' | '16:9'>('9:16');
@@ -347,12 +347,16 @@ export function StoryStudioView() {
         language: useLang,
       });
       const bytes = Uint8Array.from(atob(res.audioBase64), (c) => c.charCodeAt(0));
-      const blob = new Blob([bytes], { type: 'audio/wav' });
+      const blob = new Blob([bytes], { type: res.mimeType || 'audio/wav' });
       const url = URL.createObjectURL(blob);
       if (previewAudioUrl) URL.revokeObjectURL(previewAudioUrl);
       setPreviewAudioUrl(url);
       window.setTimeout(() => {
-        void audioRef.current?.play().catch(() => {});
+        if (audioRef.current) {
+          audioRef.current.currentTime = 0;
+          audioRef.current.load();
+          void audioRef.current.play().catch(() => {});
+        }
       }, 60);
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Voice preview failed.', 'error');
@@ -494,6 +498,10 @@ export function StoryStudioView() {
             title: draftTitle || 'story-video',
             aspectRatio: draftAspect,
             scenes: fallbackScenes,
+            voice: draftVoice,
+            voiceStyle: draftVoiceStyle,
+            voiceEnabled: draftVoiceEnabled,
+            language: draftLanguage,
             onProgress: (label) => setRenderWarning(label),
           });
           const url = URL.createObjectURL(out.blob);
@@ -503,9 +511,16 @@ export function StoryStudioView() {
           a.click();
           setTimeout(() => URL.revokeObjectURL(url), 4000);
           setRenderWarning(
-            `Rendered & downloaded ${out.filename} directly in your browser (bypassed Render 503 limit).`
+            out.hasAudio
+              ? `Rendered & downloaded ${out.filename} with ${draftVoice} voice directly in your browser.`
+              : `Rendered & downloaded ${out.filename} directly in your browser (audio unavailable).`
           );
-          toast(`Downloaded ${out.filename} via browser renderer!`, 'success');
+          toast(
+            out.hasAudio
+              ? `Downloaded ${out.filename} with audio!`
+              : `Downloaded ${out.filename} (no audio track).`,
+            out.hasAudio ? 'success' : 'info'
+          );
           return;
         } catch (fallbackErr) {
           const fbMsg = fallbackErr instanceof Error ? fallbackErr.message : msg;
@@ -697,17 +712,26 @@ export function StoryStudioView() {
           </label>
 
           <label className="space-y-1 text-[12px] text-slate-400">
-            <span>Narrator Voice</span>
+            <span>Free Voice ({VOICES.length} Voices)</span>
             <select
               value={voice}
               onChange={(e) => setVoice(e.target.value as StoryProject['voice'])}
               className="w-full rounded-xl bg-[#0B0D13] border border-white/[0.1] px-3 py-2 text-[13px] text-white"
             >
-              {VOICES.map((v) => (
-                <option key={v.value} value={v.value}>
-                  {v.label}
-                </option>
-              ))}
+              <optgroup label="Kokoro-82M (Open-Source · Free)">
+                {VOICES.filter((v) => v.group === 'Kokoro-82M (Open-Source)').map((v) => (
+                  <option key={v.value} value={v.value}>
+                    {v.label}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="Free Neural (Hindi / Hinglish / EN)">
+                {VOICES.filter((v) => v.group === 'Free Neural (HI / EN)').map((v) => (
+                  <option key={v.value} value={v.value}>
+                    {v.label}
+                  </option>
+                ))}
+              </optgroup>
             </select>
           </label>
 
@@ -879,11 +903,20 @@ export function StoryStudioView() {
                     onChange={(e) => setDraftVoice(e.target.value as StoryProject['voice'])}
                     className="rounded-lg bg-[#0B0D13] border border-white/[0.1] px-2.5 py-1.5 text-[12.5px] text-white"
                   >
-                    {VOICES.map((v) => (
-                      <option key={v.value} value={v.value}>
-                        {v.value}
-                      </option>
-                    ))}
+                    <optgroup label="Kokoro-82M (Open-Source · Free)">
+                      {VOICES.filter((v) => v.group === 'Kokoro-82M (Open-Source)').map((v) => (
+                        <option key={v.value} value={v.value}>
+                          {v.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="Free Neural (Hindi / Hinglish / EN)">
+                      {VOICES.filter((v) => v.group === 'Free Neural (HI / EN)').map((v) => (
+                        <option key={v.value} value={v.value}>
+                          {v.label}
+                        </option>
+                      ))}
+                    </optgroup>
                   </select>
                   <select
                     value={draftVoiceStyle}

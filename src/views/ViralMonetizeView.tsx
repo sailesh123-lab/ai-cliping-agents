@@ -20,6 +20,7 @@ import type {
   LanguageOption,
   MonetizationGoal,
   StoryArtStyle,
+  StoryVoiceName,
   StoryVoiceStyle,
   ViralBlueprint,
   ViralOptimizationResult,
@@ -72,7 +73,7 @@ export function ViralMonetizeView() {
   const [monetizationGoal, setMonetizationGoal] = useState<MonetizationGoal>('adsense_rpm');
   const [language, setLanguage] = useState<LanguageOption>('hinglish');
   const [artStyle, setArtStyle] = useState<StoryArtStyle>('cinematic_photo');
-  const [voice, setVoice] = useState<'Puck' | 'Charon' | 'Kore' | 'Fenrir'>('Puck');
+  const [voice, setVoice] = useState<StoryVoiceName>('en-US-AndrewMultilingualNeural');
   const [voiceStyle, setVoiceStyle] = useState<StoryVoiceStyle>('energetic');
   const [imageModels, setImageModels] = useState<FreeImageModelInfo[]>([]);
   const [selectedImageModel, setSelectedImageModel] = useState('auto_best_free');
@@ -313,6 +314,47 @@ export function ViralMonetizeView() {
                   {ART_STYLES.map((st) => (
                     <option key={st.value} value={st.value}>
                       {st.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <label className="space-y-1 text-[12px] text-slate-400">
+                <span>Free Voice ({STORY_VOICE_OPTIONS.length})</span>
+                <select
+                  value={voice}
+                  onChange={(e) => setVoice(e.target.value as StoryVoiceName)}
+                  className="w-full bg-[#0B0D13] border border-white/[0.1] rounded-xl px-3 py-2 text-[12.5px] text-white"
+                >
+                  <optgroup label="Kokoro-82M (Open-Source · Free)">
+                    {STORY_VOICE_OPTIONS.filter((v) => v.group === 'Kokoro-82M (Open-Source)').map((v) => (
+                      <option key={v.value} value={v.value}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Free Neural (Hindi / Hinglish / EN)">
+                    {STORY_VOICE_OPTIONS.filter((v) => v.group === 'Free Neural (HI / EN)').map((v) => (
+                      <option key={v.value} value={v.value}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                </select>
+              </label>
+
+              <label className="space-y-1 text-[12px] text-slate-400">
+                <span>Voice Tone</span>
+                <select
+                  value={voiceStyle}
+                  onChange={(e) => setVoiceStyle(e.target.value as StoryVoiceStyle)}
+                  className="w-full bg-[#0B0D13] border border-white/[0.1] rounded-xl px-3 py-2 text-[12.5px] text-white"
+                >
+                  {STORY_VOICE_STYLE_OPTIONS.map((vs) => (
+                    <option key={vs.value} value={vs.value}>
+                      {vs.label}
                     </option>
                   ))}
                 </select>

@@ -375,6 +375,45 @@ export async function analyzeVideoUrlHookTimeline(
         };
       },
     },
+    {
+      name: 'Free Open-Source AI',
+      available: true,
+      run: async () => {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (process.env.POLLINATIONS_API_KEY?.trim()) {
+          headers.Authorization = `Bearer ${process.env.POLLINATIONS_API_KEY.trim()}`;
+        }
+        const res = await fetch('https://text.pollinations.ai/openai', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            model: 'openai-fast',
+            temperature: 0.4,
+            messages: [
+              { role: 'system', content: systemInstruction },
+              { role: 'user', content: prompt },
+            ],
+          }),
+          signal: AbortSignal.timeout(22000),
+        });
+        if (!res.ok) {
+          throw new Error(`Free open-source LLM returned HTTP ${res.status}.`);
+        }
+        const json = (await res.json()) as {
+          model?: string;
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        const content = json.choices?.[0]?.message?.content || '';
+        const cleanModel = (json.model || 'nemotron-lightning-30b')
+          .split('/')
+          .pop() || 'open-source-llm';
+        return {
+          text: content,
+          modelUsed: cleanModel,
+          grounded: false,
+        };
+      },
+    },
   ];
 
   const availableProviders = providers.filter((p) => p.available);
