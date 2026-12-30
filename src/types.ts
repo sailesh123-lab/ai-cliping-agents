@@ -157,7 +157,9 @@ export interface ExportedClip {
   subtitleStyle: SubtitleStylePreset;
   textOverlay: string;
   fileSizeBytes: number;
-  renderedWith: 'ffmpeg';
+  renderedWith: 'ffmpeg' | 'browser';
+  isBrowserOnly?: boolean;
+  mimeType?: string;
   status: 'completed' | 'failed';
   errorMessage?: string;
   telegramSentAt?: string;

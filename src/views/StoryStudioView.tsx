@@ -19,11 +19,13 @@ import {
 import { AutoVideoCreator } from '../components/AutoVideoCreator';
 import { CustomMediaStoryBuilder } from '../components/CustomMediaStoryBuilder';
 import { HuggingFaceImageLab } from '../components/HuggingFaceImageLab';
+import { RenderedVideoPreviewCard } from '../components/RenderedVideoPreviewCard';
 import { STORY_VOICE_OPTIONS, STORY_VOICE_STYLE_OPTIONS } from '../constants/voices';
 import { useStudio } from '../context/StudioContext';
 import { renderStoryInBrowser } from '../utils/browserVideoRender';
 import { drawStoryScene, renderStorySceneToDataUrl } from '../utils/storyCanvas';
 import type {
+  ExportedClip,
   FreeImageModelInfo,
   LanguageOption,
   StoryArtStyle,
@@ -158,6 +160,7 @@ export function StoryStudioView() {
     listImageModels,
     generateSceneImage,
     deleteStory,
+    addLocalExport,
     toast,
   } = useStudio();
   const navigate = useNavigate();
@@ -182,6 +185,11 @@ export function StoryStudioView() {
   const [saving, setSaving] = useState(false);
   const [rendering, setRendering] = useState(false);
   const [renderWarning, setRenderWarning] = useState<string | null>(null);
+  const [previewResult, setPreviewResult] = useState<{
+    clip: ExportedClip;
+    hasAudio: boolean;
+    note?: string;
+  } | null>(null);
 
   // Voice preview playback state
   const [previewingKey, setPreviewingKey] = useState<string | null>(null);
@@ -504,21 +512,37 @@ export function StoryStudioView() {
             language: draftLanguage,
             onProgress: (label) => setRenderWarning(label),
           });
-          const url = URL.createObjectURL(out.blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = out.filename;
-          a.click();
-          setTimeout(() => URL.revokeObjectURL(url), 4000);
-          setRenderWarning(
-            out.hasAudio
-              ? `Rendered & downloaded ${out.filename} with ${draftVoice} voice directly in your browser.`
-              : `Rendered & downloaded ${out.filename} directly in your browser (audio unavailable).`
-          );
+          const blobUrl = URL.createObjectURL(out.blob);
+          const clip: ExportedClip = {
+            id: `local_${Date.now()}`,
+            title: draftTitle || 'Story Video',
+            filename: out.filename,
+            downloadUrl: blobUrl,
+            startSec: 0,
+            endSec: out.durationSec,
+            durationSec: out.durationSec,
+            width: out.width,
+            height: out.height,
+            aspectRatio: draftAspect,
+            subtitleStyle: 'bold',
+            textOverlay: '',
+            fileSizeBytes: out.fileSizeBytes,
+            renderedWith: 'browser',
+            isBrowserOnly: true,
+            mimeType: out.mimeType,
+            status: 'completed',
+            createdAt: new Date().toISOString(),
+          };
+          addLocalExport(clip);
+          const note = out.hasAudio
+            ? `Ready to preview with ${draftVoice} voice — click Download to save.`
+            : 'Ready to preview (audio unavailable) — click Download to save.';
+          setPreviewResult({ clip, hasAudio: out.hasAudio, note });
+          setRenderWarning(note);
           toast(
             out.hasAudio
-              ? `Downloaded ${out.filename} with audio!`
-              : `Downloaded ${out.filename} (no audio track).`,
+              ? `${out.filename} is ready! Play it below or download anytime.`
+              : `${out.filename} is ready (no audio track).`,
             out.hasAudio ? 'success' : 'info'
           );
           return;
@@ -537,6 +561,14 @@ export function StoryStudioView() {
 
   return (
     <div className="space-y-6">
+      {previewResult && (
+        <RenderedVideoPreviewCard
+          clip={previewResult.clip}
+          hasAudio={previewResult.hasAudio}
+          note={previewResult.note}
+          onDismiss={() => setPreviewResult(null)}
+        />
+      )}
       {/* Mode Switcher */}
       <div className="glass-card rounded-2xl p-1.5 inline-flex flex-wrap gap-1">
         <button

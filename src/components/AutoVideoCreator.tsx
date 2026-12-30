@@ -11,11 +11,13 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
+import { RenderedVideoPreviewCard } from './RenderedVideoPreviewCard';
 import { STORY_VOICE_OPTIONS, STORY_VOICE_STYLE_OPTIONS } from '../constants/voices';
 import { useStudio } from '../context/StudioContext';
 import { renderStoryInBrowser } from '../utils/browserVideoRender';
 import { renderStorySceneToDataUrl } from '../utils/storyCanvas';
 import type {
+  ExportedClip,
   FreeImageModelInfo,
   LanguageOption,
   StoryArtStyle,
@@ -71,7 +73,7 @@ function readFileAsDataUrl(file: File): Promise<string> {
 }
 
 export function AutoVideoCreator() {
-  const { autoPlanStory, renderStory, renderCustomStory, listImageModels, toast } = useStudio();
+  const { autoPlanStory, renderStory, renderCustomStory, listImageModels, addLocalExport, toast } = useStudio();
   const navigate = useNavigate();
 
   const [prompt, setPrompt] = useState('');
@@ -93,6 +95,11 @@ export function AutoVideoCreator() {
   const [stepText, setStepText] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [previewResult, setPreviewResult] = useState<{
+    clip: ExportedClip;
+    hasAudio: boolean;
+    note?: string;
+  } | null>(null);
 
   const imgInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
@@ -333,16 +340,39 @@ export function AutoVideoCreator() {
             language,
             onProgress: (label) => setStepText(label),
           });
-          const dlUrl = URL.createObjectURL(out.blob);
-          const a = document.createElement('a');
-          a.href = dlUrl;
-          a.download = out.filename;
-          a.click();
-          setTimeout(() => URL.revokeObjectURL(dlUrl), 4000);
+          const blobUrl = URL.createObjectURL(out.blob);
+          const clip: ExportedClip = {
+            id: `local_${Date.now()}`,
+            title: planned.story.title || 'Story Video',
+            filename: out.filename,
+            downloadUrl: blobUrl,
+            startSec: 0,
+            endSec: out.durationSec,
+            durationSec: out.durationSec,
+            width: out.width,
+            height: out.height,
+            aspectRatio,
+            subtitleStyle: 'bold',
+            textOverlay: '',
+            fileSizeBytes: out.fileSizeBytes,
+            renderedWith: 'browser',
+            isBrowserOnly: true,
+            mimeType: out.mimeType,
+            status: 'completed',
+            createdAt: new Date().toISOString(),
+          };
+          addLocalExport(clip);
+          setPreviewResult({
+            clip,
+            hasAudio: out.hasAudio,
+            note: out.hasAudio
+              ? 'Rendered right in your browser with audio — play below or click Download.'
+              : 'Rendered right in your browser (no audio track) — play below or click Download.',
+          });
           toast(
             out.hasAudio
-              ? `Downloaded ${out.filename} with audio!`
-              : `Downloaded ${out.filename} (no audio track).`,
+              ? `${out.filename} is ready to play below!`
+              : `${out.filename} is ready (no audio track).`,
             out.hasAudio ? 'success' : 'info'
           );
           return;
@@ -361,6 +391,14 @@ export function AutoVideoCreator() {
 
   return (
     <div className="space-y-6">
+      {previewResult && (
+        <RenderedVideoPreviewCard
+          clip={previewResult.clip}
+          hasAudio={previewResult.hasAudio}
+          note={previewResult.note}
+          onDismiss={() => setPreviewResult(null)}
+        />
+      )}
       <div className="glass-card rounded-2xl p-5 sm:p-6 space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>

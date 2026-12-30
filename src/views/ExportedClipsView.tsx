@@ -340,6 +340,7 @@ function YouTubeDraftCard({
 export function ExportedClipsView() {
   const {
     state,
+    localExports,
     deleteExport,
     sendExportToTelegram,
     queueClipForYouTube,
@@ -357,7 +358,7 @@ export function ExportedClipsView() {
   const [libraryFormat, setLibraryFormat] = useState<'long' | 'short'>('long');
   const [queuingLibrary, setQueuingLibrary] = useState(false);
 
-  const exportsList = state?.exportedClips ?? [];
+  const exportsList = [...localExports, ...(state?.exportedClips ?? [])];
   const libraryVideos = (state?.media ?? []).filter((m) => Boolean(m.storedFilename));
   const queue = state?.youtubeQueue ?? [];
   const telegramConfigured = Boolean(state?.integrations?.telegramConfigured);
@@ -452,6 +453,8 @@ export function ExportedClipsView() {
               <div className="bg-black flex items-center justify-center">
                 <video
                   controls
+                  playsInline
+                  preload="metadata"
                   src={clip.downloadUrl}
                   className={
                     clip.aspectRatio === '9:16'
@@ -466,6 +469,11 @@ export function ExportedClipsView() {
                   <div className="text-[12px] text-slate-400 num-tab mt-0.5">
                     {clip.width}×{clip.height} · {clip.aspectRatio} · {clip.durationSec}s ·{' '}
                     {formatBytes(clip.fileSizeBytes)}
+                    {clip.isBrowserOnly && (
+                      <span className="ml-1.5 text-emerald-300">
+                        · {clip.filename.toLowerCase().endsWith('.mp4') ? 'Browser MP4' : 'Browser WebM'}
+                      </span>
+                    )}
                   </div>
                   <div className="text-[11.5px] text-slate-500 mt-0.5">
                     {formatTime(clip.startSec)}–{formatTime(clip.endSec)} ·{' '}
@@ -478,9 +486,30 @@ export function ExportedClipsView() {
                   )}
                 </div>
 
+                {clip.isBrowserOnly ? (
+                  <div className="grid grid-cols-2 gap-2 mt-auto pt-2 border-t border-white/[0.06]">
+                    <a
+                      href={clip.downloadUrl}
+                      download={clip.filename}
+                      className="py-2 rounded-lg bg-[#8B5CF6] hover:bg-[#7C3AED] text-white text-[12px] font-medium flex items-center justify-center gap-1.5"
+                    >
+                      <Download className="w-3.5 h-3.5" /> Save{' '}
+                      {clip.filename.toLowerCase().endsWith('.mp4') ? 'MP4' : 'Video'}
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => void deleteExport(clip.id)}
+                      className="py-2 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-300 text-[12px] flex items-center justify-center gap-1.5"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Remove
+                    </button>
+                  </div>
+                ) : (
+                <>
                 <div className="grid grid-cols-2 gap-2 mt-auto pt-2 border-t border-white/[0.06]">
                   <a
                     href={`${clip.downloadUrl}?download=1`}
+                    download={clip.filename}
                     className="py-2 rounded-lg bg-[#8B5CF6] hover:bg-[#7C3AED] text-white text-[12px] font-medium flex items-center justify-center gap-1.5"
                   >
                     <Download className="w-3.5 h-3.5" /> Save MP4
@@ -547,6 +576,8 @@ export function ExportedClipsView() {
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
+                </>
+                )}
               </div>
             </div>
           ))}

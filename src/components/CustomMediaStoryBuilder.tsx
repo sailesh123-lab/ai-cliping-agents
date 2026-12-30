@@ -11,10 +11,11 @@ import {
   UploadCloud,
   X,
 } from 'lucide-react';
+import { RenderedVideoPreviewCard } from './RenderedVideoPreviewCard';
 import { useStudio } from '../context/StudioContext';
 import { renderStoryInBrowser } from '../utils/browserVideoRender';
 import { renderCustomImageWithCaption } from '../utils/storyCanvas';
-import type { StoryCameraMotion, StoryScene } from '../types';
+import type { ExportedClip, StoryCameraMotion, StoryScene } from '../types';
 
 interface CustomSlideItem {
   id: string;
@@ -35,7 +36,7 @@ const MOTIONS: Array<{ value: StoryCameraMotion; label: string }> = [
 ];
 
 export function CustomMediaStoryBuilder() {
-  const { renderCustomStory, toast } = useStudio();
+  const { renderCustomStory, addLocalExport, toast } = useStudio();
   const navigate = useNavigate();
 
   const [title, setTitle] = useState('My Custom 2D Story');
@@ -48,6 +49,11 @@ export function CustomMediaStoryBuilder() {
   const [fullAudioUrl, setFullAudioUrl] = useState<string | null>(null);
   const [fullAudioDuration, setFullAudioDuration] = useState<number | null>(null);
   const [rendering, setRendering] = useState(false);
+  const [previewResult, setPreviewResult] = useState<{
+    clip: ExportedClip;
+    hasAudio: boolean;
+    note?: string;
+  } | null>(null);
 
   const imgInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
@@ -251,16 +257,39 @@ export function CustomMediaStoryBuilder() {
             customAudioFile: fullAudioFile,
             voiceEnabled: false,
           });
-          const dlUrl = URL.createObjectURL(out.blob);
-          const a = document.createElement('a');
-          a.href = dlUrl;
-          a.download = out.filename;
-          a.click();
-          setTimeout(() => URL.revokeObjectURL(dlUrl), 4000);
+          const blobUrl = URL.createObjectURL(out.blob);
+          const clip: ExportedClip = {
+            id: `local_${Date.now()}`,
+            title: title.trim() || 'My Custom 2D Story',
+            filename: out.filename,
+            downloadUrl: blobUrl,
+            startSec: 0,
+            endSec: out.durationSec,
+            durationSec: out.durationSec,
+            width: out.width,
+            height: out.height,
+            aspectRatio,
+            subtitleStyle: 'bold',
+            textOverlay: '',
+            fileSizeBytes: out.fileSizeBytes,
+            renderedWith: 'browser',
+            isBrowserOnly: true,
+            mimeType: out.mimeType,
+            status: 'completed',
+            createdAt: new Date().toISOString(),
+          };
+          addLocalExport(clip);
+          setPreviewResult({
+            clip,
+            hasAudio: out.hasAudio,
+            note: out.hasAudio
+              ? 'Rendered right in your browser with your audio — play below or click Download.'
+              : 'Rendered right in your browser (no audio attached) — play below or click Download.',
+          });
           toast(
             out.hasAudio
-              ? `Downloaded ${out.filename} with your audio!`
-              : `Downloaded ${out.filename} (no audio attached).`,
+              ? `${out.filename} is ready to play below!`
+              : `${out.filename} is ready (no audio attached).`,
             out.hasAudio ? 'success' : 'info'
           );
           return;
@@ -276,6 +305,14 @@ export function CustomMediaStoryBuilder() {
 
   return (
     <div className="space-y-6">
+      {previewResult && (
+        <RenderedVideoPreviewCard
+          clip={previewResult.clip}
+          hasAudio={previewResult.hasAudio}
+          note={previewResult.note}
+          onDismiss={() => setPreviewResult(null)}
+        />
+      )}
       {/* Main Setup Card */}
       <div className="glass-card rounded-2xl p-5 sm:p-6 space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-3">

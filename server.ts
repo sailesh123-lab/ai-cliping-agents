@@ -183,6 +183,13 @@ function sendSafeFile(
   if (asDownload) {
     res.download(fullPath, safeName);
   } else {
+    const ext = path.extname(safeName).toLowerCase();
+    if (ext === '.mp4') {
+      res.setHeader('Content-Type', 'video/mp4');
+    } else if (ext === '.webm') {
+      res.setHeader('Content-Type', 'video/webm');
+    }
+    res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
     res.sendFile(fullPath);
   }
 }

@@ -84,7 +84,16 @@ export async function renderStoryInBrowser(params: {
   language?: LanguageOption;
   customAudioFile?: File | null;
   onProgress?: (label: string) => void;
-}): Promise<{ blob: Blob; filename: string; mimeType: string; hasAudio: boolean }> {
+}): Promise<{
+  blob: Blob;
+  filename: string;
+  mimeType: string;
+  hasAudio: boolean;
+  durationSec: number;
+  width: number;
+  height: number;
+  fileSizeBytes: number;
+}> {
   if (typeof window === 'undefined' || typeof MediaRecorder === 'undefined') {
     throw new Error('Browser video recording is not supported on this device.');
   }
@@ -170,16 +179,20 @@ export async function renderStoryInBrowser(params: {
 
   const mimeCandidates = hasAudio
     ? [
+        'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+        'video/mp4;codecs=avc1,mp4a',
+        'video/mp4',
         'video/webm;codecs=vp9,opus',
         'video/webm;codecs=vp8,opus',
         'video/webm',
-        'video/mp4',
       ]
     : [
+        'video/mp4;codecs=avc1.42E01E',
+        'video/mp4;codecs=avc1',
+        'video/mp4',
         'video/webm;codecs=vp9',
         'video/webm;codecs=vp8',
         'video/webm',
-        'video/mp4',
       ];
   const selectedMime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
   const canvasStream = canvas.captureStream(fps);
@@ -297,12 +310,20 @@ export async function renderStoryInBrowser(params: {
 
   recorder.stop();
   const blob = await donePromise;
+  const finalMime = blob.type || selectedMime || 'video/webm';
   const safeBase = params.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'story-video';
-  const ext = (selectedMime || '').includes('mp4') ? 'mp4' : 'webm';
+  const ext = finalMime.includes('mp4') ? 'mp4' : 'webm';
+  const totalDurationSec = Math.round(
+    loadedScenes.reduce((acc, s) => acc + s.durationSec, 0)
+  );
   return {
     blob,
     filename: `${safeBase}.${ext}`,
-    mimeType: blob.type || 'video/webm',
+    mimeType: finalMime,
     hasAudio,
+    durationSec: totalDurationSec,
+    width,
+    height,
+    fileSizeBytes: blob.size,
   };
 }

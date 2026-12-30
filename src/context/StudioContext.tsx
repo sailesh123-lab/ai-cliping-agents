@@ -171,6 +171,8 @@ interface StudioContextValue {
   youtubeAuthError: string | null;
   signInYouTube: () => Promise<void>;
   signOutYouTube: () => Promise<void>;
+  localExports: ExportedClip[];
+  addLocalExport: (clip: ExportedClip) => void;
   deleteExport: (id: string) => Promise<void>;
   updateModelConfig: (id: ModelConfig['id'], patch: Partial<ModelConfig>) => Promise<void>;
   testModelConfig: (id: ModelConfig['id']) => Promise<{ ok: boolean; message: string }>;
@@ -321,6 +323,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   const [activeMediaId, setActiveMediaId] = useState<string | null>(null);
   const [activeCandidateId, setActiveCandidateId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [localExports, setLocalExports] = useState<ExportedClip[]>([]);
   const [youtubeAuthUser, setYoutubeAuthUser] = useState<User | null>(null);
   const [youtubeAccessToken, setYoutubeAccessToken] = useState<string | null>(null);
   const [youtubeChannelTitle, setYoutubeChannelTitle] = useState<string | null>(null);
@@ -771,13 +774,26 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     [refreshState, toast]
   );
 
+  const addLocalExport = useCallback((clip: ExportedClip) => {
+    setLocalExports((prev) => [clip, ...prev.filter((item) => item.id !== clip.id)]);
+  }, []);
+
   const deleteExport = useCallback(
     async (id: string) => {
+      const localMatch = localExports.find((item) => item.id === id);
+      if (localMatch) {
+        if (localMatch.downloadUrl.startsWith('blob:')) {
+          URL.revokeObjectURL(localMatch.downloadUrl);
+        }
+        setLocalExports((prev) => prev.filter((item) => item.id !== id));
+        toast('Exported clip removed.', 'info');
+        return;
+      }
       await apiJson(`/api/exports/${id}`, { method: 'DELETE' });
       await refreshState();
       toast('Exported clip deleted.', 'info');
     },
-    [refreshState, toast]
+    [localExports, refreshState, toast]
   );
 
   const updateModelConfig = useCallback(
@@ -1123,6 +1139,8 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         youtubeAuthError,
         signInYouTube,
         signOutYouTube,
+        localExports,
+        addLocalExport,
         deleteExport,
         updateModelConfig,
         testModelConfig,
