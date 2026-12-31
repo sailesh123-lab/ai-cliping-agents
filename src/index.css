@@ -1,65 +1,212 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-display: "Manrope", "Plus Jakarta Sans", system-ui, sans-serif;
   --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
-  --color-canvas: #09090b;
-  --color-surface: #111114;
-  --color-elevated: #18181b;
-  --color-line: #27272a;
-  --color-accent: #f97316;
-  --color-accent-hover: #ea580c;
+  --color-canvas: var(--app-canvas);
+  --color-surface: var(--app-surface);
+  --color-elevated: var(--app-elevated);
+  --color-line: var(--app-border);
+  --color-accent: var(--app-accent);
+  --color-accent-hover: var(--app-accent-hover);
   --color-accent-amber: #f59e0b;
 }
 
+/* Light Mode Tokens (Default when .dark is absent) */
 :root {
+  color-scheme: light;
+  --app-canvas: #f8fafc;
+  --app-surface: #ffffff;
+  --app-sidebar: #f1f5f9;
+  --app-elevated: #f1f5f9;
+  --app-border: rgba(15, 23, 42, 0.1);
+  --app-text: #0f172a;
+  --app-text-muted: #475569;
+  --app-text-subtle: #64748b;
+  --app-accent: #ea580c;
+  --app-accent-hover: #c2410c;
+  --app-accent-soft: rgba(234, 88, 12, 0.12);
+  --app-accent-ring: rgba(234, 88, 12, 0.35);
+  --app-accent-fg: #ffffff;
+  --app-font-scale: 15px;
+  --app-pad: 1.5rem;
+  --app-font-family: var(--font-sans);
+  font-family: var(--app-font-family);
+  font-size: var(--app-font-scale);
+  background-color: var(--app-canvas);
+  color: var(--app-text);
+}
+
+/* Dark Mode Tokens */
+.dark {
   color-scheme: dark;
-  background-color: #09090b;
-  color: #f4f4f5;
-  font-family: var(--font-sans);
+  --app-canvas: #09090b;
+  --app-surface: #111114;
+  --app-sidebar: #0d0d10;
+  --app-elevated: #18181b;
+  --app-border: rgba(255, 255, 255, 0.08);
+  --app-text: #f4f4f5;
+  --app-text-muted: #a1a1aa;
+  --app-text-subtle: #71717a;
+  --app-accent: #f97316;
+  --app-accent-hover: #fb923c;
+  --app-accent-soft: rgba(249, 115, 22, 0.14);
+  --app-accent-ring: rgba(249, 115, 22, 0.32);
+  --app-accent-fg: #09090b;
+}
+
+/* Accent Color Presets */
+:root[data-accent="cobalt"] {
+  --app-accent: #2563eb;
+  --app-accent-hover: #1d4ed8;
+  --app-accent-soft: rgba(37, 99, 235, 0.12);
+  --app-accent-ring: rgba(37, 99, 235, 0.35);
+  --app-accent-fg: #ffffff;
+}
+.dark[data-accent="cobalt"] {
+  --app-accent: #3b82f6;
+  --app-accent-hover: #60a5fa;
+  --app-accent-soft: rgba(59, 130, 246, 0.16);
+  --app-accent-ring: rgba(59, 130, 246, 0.35);
+  --app-accent-fg: #ffffff;
+}
+
+:root[data-accent="emerald"] {
+  --app-accent: #059669;
+  --app-accent-hover: #047857;
+  --app-accent-soft: rgba(5, 150, 105, 0.12);
+  --app-accent-ring: rgba(5, 150, 105, 0.35);
+  --app-accent-fg: #ffffff;
+}
+.dark[data-accent="emerald"] {
+  --app-accent: #10b981;
+  --app-accent-hover: #34d399;
+  --app-accent-soft: rgba(16, 185, 129, 0.16);
+  --app-accent-ring: rgba(16, 185, 129, 0.35);
+  --app-accent-fg: #052e16;
+}
+
+:root[data-accent="rose"] {
+  --app-accent: #e11d48;
+  --app-accent-hover: #be123c;
+  --app-accent-soft: rgba(225, 29, 72, 0.12);
+  --app-accent-ring: rgba(225, 29, 72, 0.35);
+  --app-accent-fg: #ffffff;
+}
+.dark[data-accent="rose"] {
+  --app-accent: #fb7185;
+  --app-accent-hover: #fda4af;
+  --app-accent-soft: rgba(251, 113, 133, 0.16);
+  --app-accent-ring: rgba(251, 113, 133, 0.35);
+  --app-accent-fg: #09090b;
+}
+
+/* Font Size Scaling */
+:root[data-font-size="small"] {
+  --app-font-scale: 13.5px;
+}
+:root[data-font-size="medium"] {
+  --app-font-scale: 15px;
+}
+:root[data-font-size="large"] {
+  --app-font-scale: 16.5px;
+}
+
+/* Layout Density */
+:root[data-density="compact"] {
+  --app-pad: 1rem;
+}
+:root[data-density="comfortable"] {
+  --app-pad: 1.75rem;
 }
 
 html,
 body,
 #root {
   min-height: 100%;
-  background-color: #09090b;
+  background-color: var(--app-canvas);
+  color: var(--app-text);
+  font-family: var(--app-font-family, var(--font-sans));
+  font-size: var(--app-font-scale);
+  transition: background-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    color 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* Single-elevation obsidian studio surface — crisp hairlines, zero muddy glow */
+/* Single-elevation studio surface — adapts cleanly in Light and Dark mode */
 .glass-card {
-  background: #111114;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--app-surface);
+  border: 1px solid var(--app-border);
 }
 
 .glass-panel {
-  background: #0d0d10;
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: var(--app-sidebar);
+  border: 1px solid var(--app-border);
 }
 
-/* Crisp dark scrollbars */
+/* Accent Utility Classes */
+.btn-accent {
+  background-color: var(--app-accent);
+  color: var(--app-accent-fg);
+  transition: background-color 150ms ease, transform 150ms ease;
+}
+.btn-accent:hover:not(:disabled) {
+  background-color: var(--app-accent-hover);
+}
+.btn-accent:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 2px;
+}
+
+.nav-item-active {
+  background-color: var(--app-accent-soft);
+  color: var(--app-accent);
+  border-color: var(--app-accent-ring);
+}
+
+.text-accent {
+  color: var(--app-accent);
+}
+
+/* Crisp scrollbars */
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;
 }
-
 ::-webkit-scrollbar-track {
-  background: #09090b;
+  background: var(--app-canvas);
 }
-
 ::-webkit-scrollbar-thumb {
-  background: #27272a;
+  background: rgba(113, 113, 122, 0.35);
   border-radius: 9999px;
 }
-
 ::-webkit-scrollbar-thumb:hover {
-  background: #3f3f46;
+  background: rgba(113, 113, 122, 0.55);
 }
 
 /* Clean tabular numbers for scores, durations, timestamps */
 .num-tab {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+:root[data-animations="off"] *,
+:root[data-animations="off"] *::before,
+:root[data-animations="off"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html,
+  body,
+  #root,
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

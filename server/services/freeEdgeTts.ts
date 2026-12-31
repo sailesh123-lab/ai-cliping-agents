@@ -115,7 +115,7 @@ export async function synthesizeWithFreeNeuralTts(params: {
 
   let lastErr: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const tts = new MsEdgeTTS({ connectionTimeoutMs: 10000, synthesisTimeoutMs: 18000 });
+    const tts = new MsEdgeTTS({ connectionTimeoutMs: 15000, synthesisTimeoutMs: 30000 });
     try {
       const format =
         attempt === 0
@@ -129,13 +129,42 @@ export async function synthesizeWithFreeNeuralTts(params: {
 
       const chunks: Buffer[] = [];
       await new Promise<void>((resolve, reject) => {
-        audioStream.on('data', (chunk: Buffer) => chunks.push(chunk));
-        audioStream.on('end', () => resolve());
-        audioStream.on('error', (err: Error) => reject(err));
+        let isDone = false;
+        const timer = setTimeout(() => {
+          if (!isDone) {
+            isDone = true;
+            try {
+              audioStream.destroy();
+            } catch {}
+            if (chunks.length > 300) {
+              resolve(); // accept partial accumulated audio if timeout reached
+            } else {
+              reject(new Error('Stream synthesis timeout (no turn.end received).'));
+            }
+          }
+        }, 22000);
+
+        audioStream.on('data', (chunk: Buffer) => {
+          if (!isDone) chunks.push(chunk);
+        });
+        audioStream.on('end', () => {
+          if (!isDone) {
+            isDone = true;
+            clearTimeout(timer);
+            resolve();
+          }
+        });
+        audioStream.on('error', (err: Error) => {
+          if (!isDone) {
+            isDone = true;
+            clearTimeout(timer);
+            reject(err);
+          }
+        });
       });
 
       const buffer = Buffer.concat(chunks);
-      if (buffer.length < 400) {
+      if (buffer.length < 300) {
         throw new Error('Free neural TTS returned empty audio stream.');
       }
       return { buffer, mimeType: 'audio/mpeg', voiceUsed: resolvedVoice };

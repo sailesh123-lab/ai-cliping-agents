@@ -20,6 +20,7 @@ import { DEFAULT_MONETIZATION_TRACKER, getStore, newId, saveStore } from './serv
 import { runClipIntelligencePipeline, runOrchestratorCommand } from './server/agents/orchestrator.ts';
 import { hookTimelineRouter } from './server/routes/hookTimelineRoutes.ts';
 import { pipelineRouter } from './server/routes/pipelineRoutes.ts';
+import { userPrefsRouter } from './server/routes/userPrefsRoutes.ts';
 import { generateViralBlueprint, optimizeVideoGrowthMetadata } from './server/services/viralGrowthEngine.ts';
 import {
   extractAudioSegmentMp3,
@@ -2611,6 +2612,7 @@ app.get('/api/stories/kling-status/:taskId', async (req, res) => {
 // SaileshGPT Review-First Clipping Pipeline (Supabase Postgres + Ollama qwen3.5:4b)
 app.use('/api', pipelineRouter);
 app.use('/api', hookTimelineRouter);
+app.use('/api/user', userPrefsRouter);
 
 // Return structured JSON 404 for unknown /api/* routes instead of falling through to index.html
 app.all('/api/*', (req, res) => {

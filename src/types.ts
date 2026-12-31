@@ -526,3 +526,71 @@ export interface BlueprintFileInfo {
   group: string;
   sizeBytes: number;
 }
+
+export type ThemeMode = 'dark' | 'light';
+export type AccentColor = 'orange' | 'cobalt' | 'emerald' | 'rose';
+export type FontSizePreference = 'small' | 'medium' | 'large';
+export type FontFamilyPreference = 'jakarta' | 'manrope' | 'system' | 'mono';
+export type DensityMode = 'comfortable' | 'compact';
+export type SidebarMode = 'expanded' | 'compact';
+export type SidebarPosition = 'left' | 'right';
+export type UiLanguagePreference = 'english' | 'hinglish' | 'hindi';
+
+export interface DashboardWidgetPrefs {
+  showHero: boolean;
+  showKpis: boolean;
+  showPipelineChart: boolean;
+  showShortcuts: boolean;
+  showRecentRuns: boolean;
+  showTopCandidates: boolean;
+}
+
+export interface UserPreferences {
+  theme: ThemeMode;
+  themeId: string;
+  accentColor: AccentColor;
+  customAccentHex?: string;
+  customBgHex?: string;
+  fontSize: FontSizePreference;
+  fontFamily: FontFamilyPreference;
+  density: DensityMode;
+  sidebarMode: SidebarMode;
+  sidebarPosition: SidebarPosition;
+  animationsEnabled: boolean;
+  language: UiLanguagePreference;
+  defaultAspectRatio: '9:16' | '16:9' | '1:1';
+  defaultCaptionStyle: SubtitleStylePreset;
+  defaultExportQuality: '720p' | '1080p';
+  notificationsEnabled: boolean;
+  widgets: DashboardWidgetPrefs;
+  updatedAt?: string;
+}
+
+export const DEFAULT_USER_PREFERENCES: UserPreferences = {
+  theme: 'dark',
+  themeId: 'midnight-pro',
+  accentColor: 'orange',
+  customAccentHex: '',
+  customBgHex: '',
+  fontSize: 'medium',
+  fontFamily: 'jakarta',
+  density: 'comfortable',
+  sidebarMode: 'expanded',
+  sidebarPosition: 'left',
+  animationsEnabled: true,
+  language: 'english',
+  defaultAspectRatio: '9:16',
+  defaultCaptionStyle: 'gaming',
+  defaultExportQuality: '1080p',
+  notificationsEnabled: true,
+  widgets: {
+    showHero: true,
+    showKpis: true,
+    showPipelineChart: true,
+    showShortcuts: true,
+    showRecentRuns: true,
+    showTopCandidates: true,
+  },
+};
+
+

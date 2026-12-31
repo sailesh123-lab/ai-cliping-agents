@@ -15,6 +15,9 @@ import {
 } from 'lucide-react';
 import { useStudio } from '../context/StudioContext';
 import { formatCompactNumber, formatTime } from '../utils/media';
+import { renderStoryInBrowser } from '../utils/browserVideoRender';
+import { renderStorySceneToDataUrl } from '../utils/storyCanvas';
+import type { ExportedClip, LanguageOption, StoryArtStyle, StoryScene } from '../types';
 
 type MomentType = 'hook' | 'peak' | 'funny' | 'twist' | 'payoff' | 'loop';
 
@@ -120,7 +123,7 @@ function typeTextColor(type: MomentType, isBest: boolean): string {
 }
 
 export function HookTimelineView() {
-  const { toast } = useStudio();
+  const { toast, addLocalExport } = useStudio();
   const navigate = useNavigate();
 
   const [url, setUrl] = useState('');
@@ -137,6 +140,8 @@ export function HookTimelineView() {
   const [copiedId, setCopiedId] = useState<string>('');
   const [sendingJob, setSendingJob] = useState(false);
   const [thumbFailed, setThumbFailed] = useState(false);
+  const [exportingBest, setExportingBest] = useState(false);
+  const [exportProgressText, setExportProgressText] = useState<string | null>(null);
 
   const handleAnalyze = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -203,6 +208,78 @@ export function HookTimelineView() {
       toast(err instanceof Error ? err.message : 'Could not send to Review Pipeline.', 'error');
     } finally {
       setSendingJob(false);
+    }
+  };
+
+  const handleExportBestMoment = async () => {
+    if (!activeMoment || !result) return;
+    setExportingBest(true);
+    setExportProgressText('Preparing viral clip scenes & hook narration...');
+    try {
+      const artStyle: StoryArtStyle = 'cinematic_photo';
+      const aspectRatio = '9:16';
+      const sceneText = activeMoment.openingHookLine || activeMoment.title || result.title;
+      const scenes: Array<StoryScene & { frameDataUrl: string }> = [
+        {
+          id: `best_${Date.now()}`,
+          sceneNumber: 1,
+          narration: sceneText,
+          caption: activeMoment.openingHookLine || activeMoment.title,
+          visualDescription: `Cinematic viral hook for ${result.title}`,
+          backgroundType: 'city',
+          characterPose: 'standing',
+          cameraMotion: 'zoom_in',
+          primaryColor: '#09090b',
+          accentColor: '#f97316',
+          durationSec: Math.max(5, Math.min(45, activeMoment.durationSec || 30)),
+          frameDataUrl: '',
+        },
+      ];
+
+      setExportProgressText('Generating visual frame...');
+      scenes[0].frameDataUrl = await renderStorySceneToDataUrl(scenes[0], artStyle, aspectRatio);
+
+      setExportProgressText('Synthesizing studio voiceover & rendering MP4...');
+      const out = await renderStoryInBrowser({
+        title: `${result.title.slice(0, 30)} - Hook Clip`,
+        aspectRatio,
+        scenes,
+        voice: 'en-US-AndrewMultilingualNeural',
+        voiceStyle: 'energetic',
+        voiceEnabled: true,
+        language: language === 'auto' ? 'english' : (language as LanguageOption),
+        onProgress: (lbl) => setExportProgressText(lbl),
+      });
+
+      const blobUrl = URL.createObjectURL(out.blob);
+      const clip: ExportedClip = {
+        id: `local_${Date.now()}`,
+        title: `${result.title.slice(0, 40)} (Viral Hook Clip)`,
+        filename: out.filename,
+        downloadUrl: blobUrl,
+        startSec: activeMoment.startSec,
+        endSec: activeMoment.endSec,
+        durationSec: out.durationSec,
+        width: out.width,
+        height: out.height,
+        aspectRatio,
+        subtitleStyle: 'bold',
+        textOverlay: '',
+        fileSizeBytes: out.fileSizeBytes,
+        renderedWith: 'browser',
+        isBrowserOnly: true,
+        mimeType: out.mimeType,
+        status: 'completed',
+        createdAt: new Date().toISOString(),
+      };
+      addLocalExport(clip);
+      toast(`Exported viral MP4 clip ready!`, 'success');
+      navigate('/exports');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Failed to export moment as MP4.', 'error');
+    } finally {
+      setExportingBest(false);
+      setExportProgressText(null);
     }
   };
 
@@ -517,6 +594,15 @@ export function HookTimelineView() {
                 <div className="lg:col-span-4 flex flex-col gap-2">
                   <button
                     type="button"
+                    disabled={exportingBest}
+                    onClick={() => void handleExportBestMoment()}
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-orange-500 hover:bg-orange-400 disabled:opacity-60 text-zinc-950 text-[13px] font-semibold transition-colors"
+                  >
+                    {exportingBest ? <Loader2 className="w-4 h-4 animate-spin" /> : <Film className="w-4 h-4" />}
+                    {exportingBest ? (exportProgressText || 'Exporting MP4...') : 'Export Best Moment as MP4'}
+                  </button>
+                  <button
+                    type="button"
                     onClick={() =>
                       void handleCopyText(
                         `hook_${activeMoment.id}`,
@@ -524,7 +610,7 @@ export function HookTimelineView() {
                         'opening hook'
                       )
                     }
-                    className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-orange-500 hover:bg-orange-400 text-zinc-950 text-[13px] font-semibold transition-colors"
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-white text-[13px] font-medium transition-colors"
                   >
                     {copiedId === `hook_${activeMoment.id}` ? (
                       <Check className="w-4 h-4" />

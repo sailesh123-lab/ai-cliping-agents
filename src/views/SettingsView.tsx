@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Download, FileCode2, Save } from 'lucide-react';
+import { UserCustomizationPanel } from '../components/UserCustomizationPanel';
 import { useStudio } from '../context/StudioContext';
 import type { BlueprintFileInfo, SystemSettings } from '../types';
 import { formatBytes } from '../utils/media';
@@ -45,18 +46,26 @@ export function SettingsView() {
     }
   };
 
-  if (!draft) return null;
+  if (!draft) {
+    return (
+      <div className="space-y-6">
+        <UserCustomizationPanel />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
+      <UserCustomizationPanel />
+
       {/* System & 8 GB RAM Tuning */}
       <div className="glass-card rounded-2xl p-5 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="font-[var(--font-display)] font-semibold text-[15px] text-white">
+            <h2 className="font-[var(--font-display)] font-semibold text-[15px] text-[var(--app-text)]">
               Performance &amp; Intel i5 / 8 GB RAM Defaults
             </h2>
-            <p className="text-[12.5px] text-slate-400">
+            <p className="text-[12.5px] text-[var(--app-text-muted)]">
               Tunes local model concurrency, FFmpeg speed preset, upload limits, and transcript chunk
               size.
             </p>

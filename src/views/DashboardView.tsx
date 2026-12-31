@@ -24,6 +24,8 @@ import {
   YAxis,
 } from 'recharts';
 import gamingHero from '../assets/images/gaming_agent_hero_1798094157599.jpg';
+import { useAuth } from '../context/AuthContext';
+import { usePreferences } from '../context/PreferencesContext';
 import { useStudio } from '../context/StudioContext';
 import { formatTime, relativeDate } from '../utils/media';
 
@@ -63,9 +65,26 @@ const SHORTCUTS = [
 
 export function DashboardView() {
   const { state, sendAgentCommand, toast } = useStudio();
+  const { user } = useAuth();
+  const { preferences } = usePreferences();
   const [prompt, setPrompt] = useState('');
   const [running, setRunning] = useState(false);
   const navigate = useNavigate();
+
+  const w = preferences.widgets;
+  const displayName = user?.displayName?.split(' ')[0] || '';
+  const greetingPrefix =
+    preferences.language === 'hindi'
+      ? displayName
+        ? `नमस्ते ${displayName}`
+        : 'नमस्ते'
+      : preferences.language === 'hinglish'
+      ? displayName
+        ? `Welcome back, ${displayName} — chalo naya clip banate hain`
+        : 'Chalo naya viral clip banate hain'
+      : displayName
+      ? `Welcome back, ${displayName}`
+      : 'Broadcast Editing Workspace';
 
   const handleLaunch = async (cmdText?: string) => {
     const command = (cmdText ?? prompt).trim();
@@ -136,19 +155,20 @@ export function DashboardView() {
   return (
     <div className="space-y-6">
       {/* Top Split Hero */}
+      {w.showHero && (
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        <div className="lg:col-span-7 rounded-xl border border-white/[0.08] bg-[#111114] p-6 sm:p-8 flex flex-col justify-between gap-6">
+        <div className="lg:col-span-7 rounded-xl glass-card p-6 sm:p-8 flex flex-col justify-between gap-6">
           <div className="space-y-3">
-            <div className="text-[12px] font-medium text-amber-400">
-              Broadcast Editing Workspace · Shorts & Long-Form
+            <div className="text-[12px] font-medium text-accent">
+              {greetingPrefix} · Shorts &amp; Long-Form
             </div>
             <h2
-              className="font-[var(--font-display)] text-2xl sm:text-4xl font-bold text-white tracking-tight leading-[1.12]"
+              className="font-[var(--font-display)] text-2xl sm:text-4xl font-bold text-[var(--app-text)] tracking-tight leading-[1.12]"
               style={{ textWrap: 'balance' }}
             >
               Find, review, and cut high-retention clips in one studio
             </h2>
-            <p className="text-[14.5px] text-zinc-400 leading-relaxed max-w-xl">
+            <p className="text-[14.5px] text-[var(--app-text-muted)] leading-relaxed max-w-xl">
               Run discovery commands, verify source permissions in the Review Pipeline, score moments
               from transcripts, and render crisp 9:16 exports.
             </p>
@@ -163,19 +183,19 @@ export function DashboardView() {
               className="flex flex-col sm:flex-row gap-2.5"
             >
               <div className="flex-1 relative">
-                <Bot className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <Bot className="w-4 h-4 text-[var(--app-text-subtle)] absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
                   placeholder='Ask the agent: "Find 5 GTA 6 Hindi gaming videos"...'
-                  className="w-full pl-10 pr-4 py-2.5 rounded-lg bg-[#09090B] border border-white/[0.12] focus:border-orange-500 focus:outline-none text-[13.5px] text-white placeholder:text-zinc-500 transition-colors"
+                  className="w-full pl-10 pr-4 py-2.5 rounded-lg bg-[var(--app-canvas)] border border-[var(--app-border)] focus:border-[var(--app-accent)] focus:outline-none text-[13.5px] text-[var(--app-text)] placeholder:text-[var(--app-text-subtle)] transition-colors"
                 />
               </div>
               <button
                 type="submit"
                 disabled={running || !prompt.trim()}
-                className="px-5 py-2.5 rounded-lg bg-orange-500 hover:bg-orange-400 disabled:opacity-50 text-zinc-950 text-[13.5px] font-semibold flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-colors"
+                className="px-5 py-2.5 rounded-lg btn-accent disabled:opacity-50 text-[13.5px] font-semibold flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
               >
                 <Send className="w-4 h-4" />
                 {running ? 'Running…' : 'Run Command'}
@@ -189,7 +209,7 @@ export function DashboardView() {
                   type="button"
                   disabled={running}
                   onClick={() => void handleLaunch(cmd)}
-                  className="text-[12px] text-zinc-400 hover:text-zinc-100 bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.07] rounded-md px-2.5 py-1.5 transition-colors text-left"
+                  className="text-[12px] text-[var(--app-text-muted)] hover:text-[var(--app-text)] bg-[var(--app-elevated)]/60 hover:bg-[var(--app-elevated)] border border-[var(--app-border)] rounded-md px-2.5 py-1.5 transition-colors text-left"
                 >
                   {cmd}
                 </button>
@@ -232,31 +252,36 @@ export function DashboardView() {
           </div>
         </div>
       </section>
+      )}
 
       {/* Full-Width 4-Column KPI Strip */}
-      <section className="rounded-xl border border-white/[0.08] bg-[#111114] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-white/[0.07]">
+      {w.showKpis && (
+      <section className="rounded-xl glass-card grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[var(--app-border)]">
         {kpis.map(({ label, value, sub, to }) => (
           <Link
             key={label}
             to={to}
-            className="p-5 flex flex-col justify-between gap-2 hover:bg-white/[0.02] transition-colors group"
+            className="p-5 flex flex-col justify-between gap-2 hover:bg-[var(--app-elevated)]/60 transition-colors group"
           >
-            <div className="flex items-center justify-between text-[12.5px] text-zinc-400">
+            <div className="flex items-center justify-between text-[12.5px] text-[var(--app-text-muted)]">
               <span>{label}</span>
-              <ArrowUpRight className="w-3.5 h-3.5 text-zinc-600 group-hover:text-orange-400 transition-colors" />
+              <ArrowUpRight className="w-3.5 h-3.5 text-[var(--app-text-subtle)] group-hover:text-accent transition-colors" />
             </div>
-            <div className="num-tab text-3xl font-bold text-white tracking-tight">{value}</div>
-            <div className="text-[12px] text-zinc-500">{sub}</div>
+            <div className="num-tab text-3xl font-bold text-[var(--app-text)] tracking-tight">{value}</div>
+            <div className="text-[12px] text-[var(--app-text-subtle)]">{sub}</div>
           </Link>
         ))}
       </section>
+      )}
 
       {/* Analytics + Quick Shortcuts */}
+      {(w.showPipelineChart || w.showShortcuts) && (
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-8 rounded-xl border border-white/[0.08] bg-[#111114] p-5 sm:p-6 space-y-4">
+        {w.showPipelineChart && (
+        <div className={`${w.showShortcuts ? 'lg:col-span-8' : 'lg:col-span-12'} rounded-xl glass-card p-5 sm:p-6 space-y-4`}>
           <div className="flex items-baseline justify-between gap-4">
             <div>
-              <h3 className="font-[var(--font-display)] text-[15px] font-semibold text-white">
+              <h3 className="font-[var(--font-display)] text-[15px] font-semibold text-[var(--app-text)]">
                 Studio Pipeline Breakdown
               </h3>
               <p className="text-[12.5px] text-zinc-500 mt-0.5">
@@ -308,132 +333,140 @@ export function DashboardView() {
             </ResponsiveContainer>
           </div>
         </div>
+        )}
 
-        <div className="lg:col-span-4 rounded-xl border border-white/[0.08] bg-[#111114] p-5 sm:p-6 flex flex-col justify-between gap-4">
-          <h3 className="font-[var(--font-display)] text-[15px] font-semibold text-white">
+        {w.showShortcuts && (
+        <div className={`${w.showPipelineChart ? 'lg:col-span-4' : 'lg:col-span-12'} rounded-xl glass-card p-5 sm:p-6 flex flex-col justify-between gap-4`}>
+          <h3 className="font-[var(--font-display)] text-[15px] font-semibold text-[var(--app-text)]">
             Studio Shortcuts
           </h3>
-          <div className="divide-y divide-white/[0.07] -mx-1">
+          <div className="divide-y divide-[var(--app-border)] -mx-1">
             {SHORTCUTS.map(({ to, title, desc, icon: Icon }) => (
               <Link
                 key={to}
                 to={to}
-                className="flex items-center gap-3 py-3 px-1 hover:bg-white/[0.02] rounded-md transition-colors group"
+                className="flex items-center gap-3 py-3 px-1 hover:bg-[var(--app-elevated)]/60 rounded-md transition-colors group"
               >
-                <Icon className="w-4 h-4 text-zinc-400 group-hover:text-orange-400 shrink-0 transition-colors" />
+                <Icon className="w-4 h-4 text-[var(--app-text-muted)] group-hover:text-accent shrink-0 transition-colors" />
                 <div className="min-w-0 flex-1">
-                  <div className="text-[13.5px] font-medium text-zinc-100 truncate">{title}</div>
-                  <div className="text-[12px] text-zinc-500 truncate">{desc}</div>
+                  <div className="text-[13.5px] font-medium text-[var(--app-text)] truncate">{title}</div>
+                  <div className="text-[12px] text-[var(--app-text-subtle)] truncate">{desc}</div>
                 </div>
-                <ArrowRight className="w-3.5 h-3.5 text-zinc-600 group-hover:text-orange-400 shrink-0 transition-colors" />
+                <ArrowRight className="w-3.5 h-3.5 text-[var(--app-text-subtle)] group-hover:text-accent shrink-0 transition-colors" />
               </Link>
             ))}
           </div>
         </div>
+        )}
       </section>
+      )}
 
       {/* Bottom Activity Split */}
+      {(w.showRecentRuns || w.showTopCandidates) && (
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* Recent Agent Runs */}
-        <div className="rounded-xl border border-white/[0.08] bg-[#111114] p-5 sm:p-6 space-y-4">
+        {w.showRecentRuns && (
+        <div className={`${w.showTopCandidates ? '' : 'lg:col-span-2'} rounded-xl glass-card p-5 sm:p-6 space-y-4`}>
           <div className="flex items-center justify-between">
-            <h3 className="font-[var(--font-display)] font-semibold text-[15px] text-white">
+            <h3 className="font-[var(--font-display)] font-semibold text-[15px] text-[var(--app-text)]">
               Recent Agent Runs
             </h3>
             <Link
               to="/agent"
-              className="text-[12.5px] text-orange-400 hover:text-orange-300 flex items-center gap-1"
+              className="text-[12.5px] text-accent hover:opacity-80 flex items-center gap-1"
             >
               Open Agent <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           </div>
           {recentRuns.length === 0 ? (
-            <div className="py-8 text-center space-y-3 border-t border-white/[0.06]">
-              <FileVideo className="w-6 h-6 text-zinc-600 mx-auto" />
-              <p className="text-[13px] text-zinc-400">
+            <div className="py-8 text-center space-y-3 border-t border-[var(--app-border)]">
+              <FileVideo className="w-6 h-6 text-[var(--app-text-subtle)] mx-auto" />
+              <p className="text-[13px] text-[var(--app-text-muted)]">
                 No agent runs yet. Enter a command above or upload a video to begin.
               </p>
               <Link
                 to="/library"
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-[12.5px] font-medium text-white transition-colors"
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-[var(--app-border)] hover:bg-[var(--app-elevated)] text-[12.5px] font-medium text-[var(--app-text)] transition-colors"
               >
                 <Upload className="w-3.5 h-3.5" /> Upload Video
               </Link>
             </div>
           ) : (
-            <div className="divide-y divide-white/[0.06]">
+            <div className="divide-y divide-[var(--app-border)]">
               {recentRuns.map((run) => (
                 <div key={run.id} className="py-3 flex items-start justify-between gap-4">
                   <div className="min-w-0 space-y-0.5">
-                    <div className="text-[13.5px] font-medium text-zinc-100 truncate">
+                    <div className="text-[13.5px] font-medium text-[var(--app-text)] truncate">
                       {run.command}
                     </div>
-                    <div className="text-[12px] text-zinc-500 line-clamp-1">{run.summary}</div>
+                    <div className="text-[12px] text-[var(--app-text-subtle)] line-clamp-1">{run.summary}</div>
                   </div>
                   <div className="text-right shrink-0 space-y-0.5">
                     <div
                       className={`text-[12px] font-medium capitalize ${
                         run.status === 'completed'
-                          ? 'text-emerald-400'
+                          ? 'text-emerald-600 dark:text-emerald-400'
                           : run.status === 'failed'
-                          ? 'text-rose-400'
-                          : 'text-amber-400'
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-amber-600 dark:text-amber-400'
                       }`}
                     >
                       {run.status.replace('_', ' ')}
                     </div>
-                    <div className="text-[11px] text-zinc-500 num-tab">{relativeDate(run.createdAt)}</div>
+                    <div className="text-[11px] text-[var(--app-text-subtle)] num-tab">{relativeDate(run.createdAt)}</div>
                   </div>
                 </div>
               ))}
             </div>
           )}
         </div>
+        )}
 
         {/* Top Scored Clips */}
-        <div className="rounded-xl border border-white/[0.08] bg-[#111114] p-5 sm:p-6 space-y-4">
+        {w.showTopCandidates && (
+        <div className={`${w.showRecentRuns ? '' : 'lg:col-span-2'} rounded-xl glass-card p-5 sm:p-6 space-y-4`}>
           <div className="flex items-center justify-between">
-            <h3 className="font-[var(--font-display)] font-semibold text-[15px] text-white">
+            <h3 className="font-[var(--font-display)] font-semibold text-[15px] text-[var(--app-text)]">
               Top Scored Clips
             </h3>
             <Link
               to="/candidates"
-              className="text-[12.5px] text-orange-400 hover:text-orange-300 flex items-center gap-1"
+              className="text-[12.5px] text-accent hover:opacity-80 flex items-center gap-1"
             >
               View all <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           </div>
           {topCandidates.length === 0 ? (
-            <div className="py-8 text-center space-y-3 border-t border-white/[0.06]">
-              <Flame className="w-6 h-6 text-zinc-600 mx-auto" />
-              <p className="text-[13px] text-zinc-400">
+            <div className="py-8 text-center space-y-3 border-t border-[var(--app-border)]">
+              <Flame className="w-6 h-6 text-[var(--app-text-subtle)] mx-auto" />
+              <p className="text-[13px] text-[var(--app-text-muted)]">
                 Analyze a transcript or video to surface ranked clip candidates.
               </p>
               <Link
                 to="/exports"
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-[12.5px] font-medium text-white transition-colors"
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-[var(--app-border)] hover:bg-[var(--app-elevated)] text-[12.5px] font-medium text-[var(--app-text)] transition-colors"
               >
                 <Film className="w-3.5 h-3.5" /> View Exports
               </Link>
             </div>
           ) : (
-            <div className="divide-y divide-white/[0.06]">
+            <div className="divide-y divide-[var(--app-border)]">
               {topCandidates.map((c) => (
                 <Link
                   key={c.id}
                   to="/candidates"
-                  className="py-3 flex items-center justify-between gap-4 hover:bg-white/[0.02] rounded-md px-1 -mx-1 transition-colors"
+                  className="py-3 flex items-center justify-between gap-4 hover:bg-[var(--app-elevated)]/60 rounded-md px-1 -mx-1 transition-colors"
                 >
                   <div className="min-w-0 space-y-0.5">
-                    <div className="text-[13.5px] font-medium text-zinc-100 truncate">{c.title}</div>
-                    <div className="text-[12px] text-zinc-500 num-tab">
+                    <div className="text-[13.5px] font-medium text-[var(--app-text)] truncate">{c.title}</div>
+                    <div className="text-[12px] text-[var(--app-text-subtle)] num-tab">
                       {formatTime(c.startSec)} – {formatTime(c.endSec)} · {c.category}
                     </div>
                   </div>
                   <span
                     className={`num-tab text-[14px] font-semibold shrink-0 ${
                       c.viralScore >= 80
-                        ? 'text-orange-400'
+                        ? 'text-accent'
                         : c.viralScore >= 60
                         ? 'text-amber-300'
                         : 'text-zinc-400'
@@ -446,7 +479,9 @@ export function DashboardView() {
             </div>
           )}
         </div>
+        )}
       </section>
+      )}
     </div>
   );
 }
