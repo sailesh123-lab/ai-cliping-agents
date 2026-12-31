@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Eye, EyeOff, Loader2, Mail, Scissors } from 'lucide-react';
+import { ArrowLeft, Check, Copy, Eye, EyeOff, Loader2, Mail, Scissors } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useStudio } from '../context/StudioContext';
 
@@ -43,20 +43,40 @@ export function AuthView({ initialMode = 'signin' }: { initialMode?: AuthMode })
   const [busy, setBusy] = useState<'none' | 'google' | 'form'>('none');
   const [errorMsg, setErrorMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
+  const [unauthorizedHost, setUnauthorizedHost] = useState('');
+  const [copiedHost, setCopiedHost] = useState(false);
 
   const handleGoogle = async () => {
     setErrorMsg('');
     setInfoMsg('');
+    setUnauthorizedHost('');
     setBusy('google');
     try {
       const user = await loginWithGoogle();
       toast(`Welcome, ${user.displayName || user.email || 'creator'}!`, 'success');
       navigate('/dashboard');
     } catch (err) {
-      setErrorMsg(formatError(err));
+      const code = (err as { code?: string })?.code ?? '';
+      if (code === 'auth/unauthorized-domain' && typeof window !== 'undefined') {
+        setUnauthorizedHost(window.location.hostname);
+        setErrorMsg(
+          'Google Sign-In needs this domain added to Firebase Authorized Domains. You can sign up or sign in with Email & Password below right now—it works immediately on any domain.'
+        );
+      } else {
+        setErrorMsg(formatError(err));
+      }
     } finally {
       setBusy('none');
     }
+  };
+
+  const handleCopyHost = () => {
+    if (!unauthorizedHost || !navigator.clipboard) return;
+    void navigator.clipboard.writeText(unauthorizedHost).then(() => {
+      setCopiedHost(true);
+      toast('Domain copied to clipboard.', 'success');
+      setTimeout(() => setCopiedHost(false), 2000);
+    });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -233,8 +253,23 @@ export function AuthView({ initialMode = 'signin' }: { initialMode?: AuthMode })
             )}
 
             {errorMsg && (
-              <div className="p-3 rounded-xl border border-rose-500/35 bg-rose-500/10 text-xs text-rose-500 dark:text-rose-200">
-                {errorMsg}
+              <div className="p-3 rounded-xl border border-rose-500/35 bg-rose-500/10 text-xs text-rose-500 dark:text-rose-200 space-y-2">
+                <div>{errorMsg}</div>
+                {unauthorizedHost && (
+                  <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-rose-500/20">
+                    <code className="num-tab text-[11px] truncate text-[var(--app-text)]">
+                      {unauthorizedHost}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={handleCopyHost}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] text-[11px] font-medium text-[var(--app-text)] hover:bg-[var(--app-elevated)] shrink-0"
+                    >
+                      {copiedHost ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                      {copiedHost ? 'Copied' : 'Copy domain'}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
             {infoMsg && (

@@ -18,6 +18,8 @@ import {
 } from './server/config/env.ts';
 import { DEFAULT_MONETIZATION_TRACKER, getStore, newId, saveStore } from './server/config/store.ts';
 import { runClipIntelligencePipeline, runOrchestratorCommand } from './server/agents/orchestrator.ts';
+import cookieParser from 'cookie-parser';
+import { appAuthRouter } from './server/routes/appAuthRoutes.ts';
 import { hookTimelineRouter } from './server/routes/hookTimelineRoutes.ts';
 import { pipelineRouter } from './server/routes/pipelineRoutes.ts';
 import { userPrefsRouter } from './server/routes/userPrefsRoutes.ts';
@@ -258,6 +260,7 @@ function collectBlueprintFiles(): Array<{
 
 const app = express();
 app.use(express.json({ limit: '25mb' }));
+app.use(cookieParser());
 
 // -------------------------
 // Health & State
@@ -2612,6 +2615,7 @@ app.get('/api/stories/kling-status/:taskId', async (req, res) => {
 // SaileshGPT Review-First Clipping Pipeline (Supabase Postgres + Ollama qwen3.5:4b)
 app.use('/api', pipelineRouter);
 app.use('/api', hookTimelineRouter);
+app.use('/api/auth', appAuthRouter);
 app.use('/api/user', userPrefsRouter);
 
 // Return structured JSON 404 for unknown /api/* routes instead of falling through to index.html

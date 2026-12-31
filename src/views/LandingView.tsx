@@ -229,6 +229,12 @@ export function LandingView() {
       toast('Signed in with Google.', 'success');
       navigate('/dashboard');
     } catch (err) {
+      const code = (err as { code?: string })?.code ?? '';
+      if (code === 'auth/unauthorized-domain' || code === 'auth/popup-blocked') {
+        toast('Use Email & Password below to sign up immediately on this domain.', 'info');
+        navigate('/signup');
+        return;
+      }
       toast(formatError(err), 'error');
     } finally {
       setGoogleBusy(false);

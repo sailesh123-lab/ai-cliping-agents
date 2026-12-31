@@ -45,8 +45,10 @@ export function formatAuthError(err: unknown): string {
       return 'Too many attempts. Please wait a minute and try again.';
     case 'auth/operation-not-allowed':
       return 'This sign-in method is not enabled yet in Firebase Authentication console.';
-    case 'auth/unauthorized-domain':
-      return 'This domain needs to be added to Authorized Domains in Firebase Authentication.';
+    case 'auth/unauthorized-domain': {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+      return `Add "${host}" to Authorized Domains in Firebase Console (Project: ${firebaseConfig.projectId} → Authentication → Settings → Authorized domains).`;
+    }
     default:
       return err instanceof Error ? err.message : 'Authentication failed. Please try again.';
   }

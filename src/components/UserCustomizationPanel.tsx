@@ -94,7 +94,7 @@ export function UserCustomizationPanel() {
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           {user ? (
             <>
-              {!user.emailVerified && (
+              {user.provider === 'firebase' && !user.emailVerified && (
                 <button
                   type="button"
                   disabled={verifying}
