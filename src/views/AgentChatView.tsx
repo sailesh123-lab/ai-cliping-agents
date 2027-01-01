@@ -14,7 +14,9 @@ import {
   ShieldAlert,
   StopCircle,
   Upload,
+  Youtube,
 } from 'lucide-react';
+import { ChannelAnalysisPanel } from '../components/ChannelAnalysisPanel';
 import { useStudio } from '../context/StudioContext';
 import type { AgentTaskStep, LanguageOption } from '../types';
 import { formatTime, scoreTone } from '../utils/media';
@@ -44,6 +46,7 @@ export function AgentChatView() {
     cancelAgentRun,
     toast,
   } = useStudio();
+  const [activeTab, setActiveTab] = useState<'channel' | 'chat'>('channel');
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -101,7 +104,49 @@ export function AgentChatView() {
   const hasAuthorizedMedia = (state?.media?.length ?? 0) > 0;
 
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+    <div className="space-y-5">
+      {/* Mode Switcher */}
+      <div className="flex flex-wrap items-center gap-2 p-1.5 rounded-2xl glass-card w-full sm:w-fit">
+        <button
+          type="button"
+          onClick={() => setActiveTab('channel')}
+          className={`min-h-[42px] px-4 rounded-xl text-[13px] font-medium flex items-center gap-2 transition-colors cursor-pointer flex-1 sm:flex-initial justify-center ${
+            activeTab === 'channel'
+              ? 'shadow-sm'
+              : 'text-[var(--app-text-muted)] hover:text-[var(--app-text)]'
+          }`}
+          style={
+            activeTab === 'channel'
+              ? { background: 'var(--app-accent)', color: 'var(--app-accent-fg)' }
+              : undefined
+          }
+        >
+          <Youtube className="w-4 h-4 shrink-0" />
+          <span>Channel &amp; Video Analyzer</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('chat')}
+          className={`min-h-[42px] px-4 rounded-xl text-[13px] font-medium flex items-center gap-2 transition-colors cursor-pointer flex-1 sm:flex-initial justify-center ${
+            activeTab === 'chat'
+              ? 'shadow-sm'
+              : 'text-[var(--app-text-muted)] hover:text-[var(--app-text)]'
+          }`}
+          style={
+            activeTab === 'chat'
+              ? { background: 'var(--app-accent)', color: 'var(--app-accent-fg)' }
+              : undefined
+          }
+        >
+          <Bot className="w-4 h-4 shrink-0" />
+          <span>Master Orchestrator Chat</span>
+        </button>
+      </div>
+
+      {activeTab === 'channel' ? (
+        <ChannelAnalysisPanel />
+      ) : (
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
       {/* Chat Conversation */}
       <div className="xl:col-span-2 flex flex-col glass-card rounded-2xl overflow-hidden min-h-[620px] max-h-[80vh]">
         <div className="px-5 py-3.5 border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
@@ -465,6 +510,8 @@ export function AgentChatView() {
           </ul>
         </div>
       </aside>
+    </div>
+      )}
     </div>
   );
 }

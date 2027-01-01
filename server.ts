@@ -21,6 +21,9 @@ import { runClipIntelligencePipeline, runOrchestratorCommand } from './server/ag
 import cookieParser from 'cookie-parser';
 import { appAuthRouter } from './server/routes/appAuthRoutes.ts';
 import { hookTimelineRouter } from './server/routes/hookTimelineRoutes.ts';
+import { channelAgentRouter } from './server/routes/channelAgentRoutes.ts';
+import { analyticsRouter } from './server/routes/analyticsRoutes.ts';
+import { buildRobotsTxt, buildSitemapXml, injectSeoIntoHtml } from './server/seo/injectSeo.ts';
 import { pipelineRouter } from './server/routes/pipelineRoutes.ts';
 import { userPrefsRouter } from './server/routes/userPrefsRoutes.ts';
 import { generateViralBlueprint, optimizeVideoGrowthMetadata } from './server/services/viralGrowthEngine.ts';
@@ -259,6 +262,12 @@ function collectBlueprintFiles(): Array<{
 }
 
 const app = express();
+app.set('trust proxy', 1);
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
 app.use(express.json({ limit: '25mb' }));
 app.use(cookieParser());
 
@@ -2615,6 +2624,8 @@ app.get('/api/stories/kling-status/:taskId', async (req, res) => {
 // SaileshGPT Review-First Clipping Pipeline (Supabase Postgres + Ollama qwen3.5:4b)
 app.use('/api', pipelineRouter);
 app.use('/api', hookTimelineRouter);
+app.use('/api/channel-agent', channelAgentRouter);
+app.use('/api/analytics', analyticsRouter);
 app.use('/api/auth', appAuthRouter);
 app.use('/api/user', userPrefsRouter);
 
@@ -2657,35 +2668,12 @@ function resolveSiteOrigin(req: express.Request): string {
   return `${proto}://${host}`;
 }
 
-app.get('/robots.txt', (req, res) => {
-  const origin = resolveSiteOrigin(req);
-  res.type('text/plain; charset=utf-8').send(
-    `User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: ${origin}/sitemap.xml\n`
-  );
+app.get('/robots.txt', (_req, res) => {
+  res.type('text/plain; charset=utf-8').send(buildRobotsTxt());
 });
 
-app.get('/sitemap.xml', (req, res) => {
-  const origin = resolveSiteOrigin(req).replace(/[<>&"']/g, '');
-  const routes = [
-    { path: '/', freq: 'weekly', priority: '1.0' },
-    { path: '/landing', freq: 'weekly', priority: '0.9' },
-    { path: '/hook-timeline', freq: 'weekly', priority: '0.8' },
-    { path: '/stories', freq: 'weekly', priority: '0.8' },
-    { path: '/themes', freq: 'monthly', priority: '0.7' },
-    { path: '/login', freq: 'monthly', priority: '0.6' },
-    { path: '/signup', freq: 'monthly', priority: '0.6' },
-  ];
-  const xml =
-    `<?xml version="1.0" encoding="UTF-8"?>\n` +
-    `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
-    routes
-      .map(
-        (r) =>
-          `  <url>\n    <loc>${origin}${r.path}</loc>\n    <changefreq>${r.freq}</changefreq>\n    <priority>${r.priority}</priority>\n  </url>`
-      )
-      .join('\n') +
-    `\n</urlset>\n`;
-  res.type('application/xml; charset=utf-8').send(xml);
+app.get('/sitemap.xml', (_req, res) => {
+  res.type('application/xml; charset=utf-8').send(buildSitemapXml());
 });
 
 app.get('/google55e2f6a155a6fe0c.html', (_req, res) => {
@@ -2706,11 +2694,32 @@ async function startServer() {
       appType: 'spa',
     });
     app.use(vite.middlewares);
+    app.get('*', async (req, res, next) => {
+      try {
+        const url = req.originalUrl;
+        if (url.startsWith('/api/') || url.includes('.')) return next();
+        const templatePath = path.resolve(__dirname, 'index.html');
+        const rawTemplate = fs.readFileSync(templatePath, 'utf8');
+        const transformed = await vite.transformIndexHtml(url, rawTemplate);
+        const { html, status } = injectSeoIntoHtml(transformed, req.path);
+        res.status(status).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(html);
+      } catch (err) {
+        next(err);
+      }
+    });
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+    const indexHtmlPath = path.join(distDir, 'index.html');
+    // index: false so "/" also passes through per-route SEO meta + crawlable fallback injection
+    app.use(express.static(distDir, { index: false }));
+    app.get('*', (req, res) => {
+      try {
+        const rawHtml = fs.readFileSync(indexHtmlPath, 'utf8');
+        const { html, status } = injectSeoIntoHtml(rawHtml, req.path);
+        res.status(status).set({ 'Content-Type': 'text/html; charset=utf-8' }).send(html);
+      } catch {
+        res.sendFile(indexHtmlPath);
+      }
     });
   }
 

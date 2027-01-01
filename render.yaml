@@ -8,6 +8,12 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: APP_URL
+        value: https://ai-cliping-agents.onrender.com
+      - key: AUTH_SESSION_SECRET
+        generateValue: true
+      - key: ADMIN_EMAILS
+        sync: false
       - key: FFMPEG_PRESET
         value: ultrafast
       - key: MAX_CONCURRENT_JOBS

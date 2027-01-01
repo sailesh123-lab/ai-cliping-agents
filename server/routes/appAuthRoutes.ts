@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { z } from 'zod';
 import { STATE_FILE } from '../config/env.ts';
+import { recordFunnelEvent } from '../services/analyticsStore.ts';
 
 const USERS_FILE = path.join(path.dirname(STATE_FILE), 'app_users.json');
 const COOKIE_NAME = 'aiclip_session';
@@ -214,6 +215,7 @@ appAuthRouter.post('/register', (req, res) => {
   };
   users.push(newUser);
   writeUsers(users);
+  recordFunnelEvent({ event: 'signup_completed', path: '/signup', userId: newUser.uid });
 
   const token = signSessionToken(newUser.uid);
   res.cookie(COOKIE_NAME, token, cookieOptions());

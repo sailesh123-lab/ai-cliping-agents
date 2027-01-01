@@ -200,6 +200,7 @@ export async function renderClipWithFfmpeg(params: {
   aspectRatio: '9:16' | '16:9' | '1:1';
   cropOffsetX: number;
   zoom: number;
+  framingMode?: 'smart_crop' | 'fit_blur';
   subtitleStyle: SubtitleStylePreset;
   subtitleSegments: TranscriptSegment[];
   textOverlay: string;
@@ -234,10 +235,14 @@ export async function renderClipWithFfmpeg(params: {
   const scaledH = Math.round(targetH * zoom);
   const offset = Math.max(-0.5, Math.min(0.5, params.cropOffsetX || 0));
 
-  const filters: string[] = [
-    `scale=${scaledW}:${scaledH}:force_original_aspect_ratio=increase`,
-    `crop=${targetW}:${targetH}:x='(iw-${targetW})/2 + (iw-${targetW})*${offset.toFixed(3)}':y='(ih-${targetH})/2'`,
-  ];
+  const useBlurPad = params.framingMode === 'fit_blur' && params.aspectRatio !== '16:9';
+  const postFilters: string[] = [];
+  const filters: string[] = useBlurPad
+    ? []
+    : [
+        `scale=${scaledW}:${scaledH}:force_original_aspect_ratio=increase`,
+        `crop=${targetW}:${targetH}:x='(iw-${targetW})/2 + (iw-${targetW})*${offset.toFixed(3)}':y='(ih-${targetH})/2'`,
+      ];
 
   // Always write downloadable SRT/VTT files
   let srtUrl: string | undefined;
@@ -248,7 +253,9 @@ export async function renderClipWithFfmpeg(params: {
     vttUrl = subs.vttUrl;
     if (params.burnSubtitles) {
       const escaped = subs.srtPath.replace(/\\/g, '/').replace(/:/g, '\\:');
-      filters.push(`subtitles='${escaped}':force_style='${SUBTITLE_STYLES[params.subtitleStyle]}'`);
+      const subFilter = `subtitles='${escaped}':force_style='${SUBTITLE_STYLES[params.subtitleStyle]}'`;
+      if (useBlurPad) postFilters.push(subFilter);
+      else filters.push(subFilter);
     }
   }
 
@@ -258,15 +265,26 @@ export async function renderClipWithFfmpeg(params: {
       .replace(/\\/g, '')
       .replace(/'/g, '')
       .replace(/:/g, ' ');
-    filters.push(
-      `drawtext=text='${safeOverlay}':fontcolor=white:fontsize=38:box=1:boxcolor=0x0b0e14cc:boxborderw=14:x=(w-text_w)/2:y=110`
-    );
+    const txtFilter = `drawtext=text='${safeOverlay}':fontcolor=white:fontsize=38:box=1:boxcolor=0x0b0e14cc:boxborderw=14:x=(w-text_w)/2:y=110`;
+    if (useBlurPad) postFilters.push(txtFilter);
+    else filters.push(txtFilter);
   }
 
   const filename = `${params.exportId}_${params.aspectRatio.replace(':', 'x')}.mp4`;
   const outputPath = path.join(EXPORTS_DIR, filename);
 
   // Zero platform watermark added; preserves original source content & audio
+  const filterArgs: string[] = useBlurPad
+    ? [
+        '-filter_complex',
+        `[0:v]split=2[bg][fg];` +
+          `[bg]scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH},boxblur=20:5[bgblur];` +
+          `[fg]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease[fgfit];` +
+          `[bgblur][fgfit]overlay=(W-w)/2:(H-h)/2` +
+          (postFilters.length > 0 ? `,${postFilters.join(',')}` : ''),
+      ]
+    : ['-vf', filters.join(',')];
+
   const args = [
     '-y',
     '-ss',
@@ -275,8 +293,7 @@ export async function renderClipWithFfmpeg(params: {
     params.inputVideoPath,
     '-t',
     duration.toFixed(2),
-    '-vf',
-    filters.join(','),
+    ...filterArgs,
     '-c:v',
     'libx264',
     '-preset',

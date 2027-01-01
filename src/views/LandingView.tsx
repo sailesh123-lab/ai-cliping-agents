@@ -1,10 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
   Check,
   ChevronDown,
-  Clapperboard,
   Clock3,
   Loader2,
   Menu,
@@ -13,6 +12,7 @@ import {
   Palette,
   Play,
   Scissors,
+  Share2,
   Sun,
   X,
 } from 'lucide-react';
@@ -23,6 +23,8 @@ import cameraRigThumb from '../assets/images/thumb_camera_rig_1797669627042.jpg'
 import { useAuth } from '../context/AuthContext';
 import { usePreferences } from '../context/PreferencesContext';
 import { useStudio } from '../context/StudioContext';
+import { PUBLIC_SEO_PAGES } from '../seo/pages';
+import { trackEvent } from '../utils/analytics';
 
 const CAPABILITIES = [
   {
@@ -158,24 +160,21 @@ const LANDING_PLANS = [
   },
 ];
 
-const CREATOR_REVIEWS = [
+const CREATOR_USE_CASES = [
   {
-    quote:
-      'Hook Timeline cut down the time I spend scrubbing long podcasts and gameplay VODs. I jump straight to the strongest opening moments and preview the MP4 right in the browser.',
-    name: 'Rohan Sharma',
-    role: 'Gaming Shorts Creator',
+    title: 'YouTubers & Gaming Channels',
+    href: '/youtube-shorts-maker',
+    body: 'Paste a channel handle or long VOD link to surface opening hooks, score standalone highlights, and export vertical 9:16 Shorts without cropping out gameplay HUDs.',
   },
   {
-    quote:
-      'Having free Kokoro-82M and Neural voices in Hindi, Hinglish, and English alongside photorealistic scene images makes daily Reels production practical without stacking paid subscriptions.',
-    name: 'Ananya Verma',
-    role: 'Storytelling Channel Host',
+    title: 'Podcasters & Interview Shows',
+    href: '/podcast-to-shorts',
+    body: 'Pull practical lessons, clear Q&A beats, and storytelling clips from long episodes with readable captions and SRT/VTT subtitle downloads.',
   },
   {
-    quote:
-      'Switching themes and moving the sidebar to the right stays tied to my login. Every member of our editing workflow gets the workspace layout they prefer.',
-    name: 'Daniel Brooks',
-    role: 'Video Editor & Producer',
+    title: 'Educators & Solo Storytellers',
+    href: '/long-video-to-shorts',
+    body: 'Combine Hook Timeline planning with 31 free Hindi, Hinglish, and English voices plus photorealistic scene visuals in one browser workspace.',
   },
 ];
 
@@ -221,11 +220,31 @@ export function LandingView() {
   const [contactMessage, setContactMessage] = useState('');
   const [contactSubmitted, setContactSubmitted] = useState(false);
   const [contactError, setContactError] = useState('');
+  const [contactBusy, setContactBusy] = useState(false);
+  const [copiedSite, setCopiedSite] = useState(false);
+
+  useEffect(() => {
+    trackEvent('homepage_visit', { path: '/', userId: user?.uid });
+  }, [user?.uid]);
+
+  const handleCopyShareUrl = () => {
+    const shareUrl = `${window.location.origin}/?ref=creator`;
+    trackEvent('share_clicked', { path: '/', userId: user?.uid });
+    if (navigator.clipboard) {
+      void navigator.clipboard.writeText(shareUrl).then(() => {
+        setCopiedSite(true);
+        toast('Website link copied! Share it with fellow creators.', 'success');
+        setTimeout(() => setCopiedSite(false), 2000);
+      });
+    }
+  };
 
   const handleGoogleStart = async () => {
+    trackEvent('signup_started', { path: '/', userId: user?.uid });
     setGoogleBusy(true);
     try {
-      await loginWithGoogle();
+      const signedIn = await loginWithGoogle();
+      trackEvent('signup_completed', { path: '/', userId: signedIn.uid });
       toast('Signed in with Google.', 'success');
       navigate('/dashboard');
     } catch (err) {
@@ -246,7 +265,7 @@ export function LandingView() {
     navigate('/dashboard');
   };
 
-  const handleContactSubmit = (e: React.FormEvent) => {
+  const handleContactSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setContactError('');
     if (!contactName.trim() || !contactMessage.trim()) {
@@ -257,11 +276,31 @@ export function LandingView() {
       setContactError('Please enter a valid email address.');
       return;
     }
-    setContactSubmitted(true);
-    toast('Message received. Thank you for reaching out.', 'success');
-    setContactName('');
-    setContactEmail('');
-    setContactMessage('');
+    setContactBusy(true);
+    try {
+      const res = await fetch('/api/analytics/contact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: contactName.trim(),
+          email: contactEmail.trim(),
+          message: contactMessage.trim(),
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        throw new Error(json.error || 'Could not send message.');
+      }
+      setContactSubmitted(true);
+      toast('Message saved! Thank you for reaching out.', 'success');
+      setContactName('');
+      setContactEmail('');
+      setContactMessage('');
+    } catch (err) {
+      setContactError(err instanceof Error ? err.message : 'Failed to send message.');
+    } finally {
+      setContactBusy(false);
+    }
   };
 
   return (
@@ -344,11 +383,11 @@ export function LandingView() {
               className="font-[var(--font-display)] font-bold tracking-tight text-[var(--app-text)] leading-[1.08]"
               style={{ fontSize: 'clamp(2.25rem, 4vw, 3.6rem)', textWrap: 'balance' }}
             >
-              Turn Long Videos Into Viral Shorts With AI.
+              Turn Long Videos Into Viral Shorts With AI
             </h1>
             <p className="text-[16px] leading-relaxed text-[var(--app-text-muted)] max-w-xl">
-              Discover powerful moments, automatically generate engaging short-form videos, and
-              grow your audience with intelligent AI.
+              Discover powerful moments, generate engaging hooks, add captions, and transform long
+              videos into short-form content automatically.
             </p>
 
             <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 pt-2">
@@ -402,6 +441,14 @@ export function LandingView() {
               >
                 {preferences.theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
                 {preferences.theme === 'dark' ? 'Light theme' : 'Dark theme'}
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyShareUrl}
+                className="inline-flex items-center gap-1 text-[var(--app-text-muted)] hover:text-[var(--app-text)] cursor-pointer"
+              >
+                {copiedSite ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Share2 className="w-3.5 h-3.5" />}
+                {copiedSite ? 'Copied link' : 'Share app'}
               </button>
             </div>
           </div>
@@ -633,29 +680,32 @@ export function LandingView() {
           </p>
         </section>
 
-        {/* Creator Stories / Testimonials */}
+        {/* Built For Creators & Podcasters (honest use cases — no fabricated testimonials) */}
         <section className="py-14 border-t border-[var(--app-border)] space-y-8">
           <div className="max-w-xl space-y-2">
-            <div className="text-sm font-medium text-accent">Creator Feedback</div>
+            <div className="text-sm font-medium text-accent">Built For Creators</div>
             <h2 className="font-[var(--font-display)] text-2xl sm:text-3xl font-bold tracking-tight text-[var(--app-text)]">
-              Built around real short-form workflows
+              Designed for YouTubers, podcasters, and gaming channels
             </h2>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            {CREATOR_REVIEWS.map((item) => (
-              <blockquote
-                key={item.name}
-                className="glass-card rounded-2xl p-6 flex flex-col justify-between gap-5"
+            {CREATOR_USE_CASES.map((item) => (
+              <Link
+                key={item.title}
+                to={item.href}
+                className="glass-card rounded-2xl p-6 flex flex-col justify-between gap-4 hover:border-[var(--app-accent)] transition-colors"
               >
-                <p className="text-sm text-[var(--app-text-muted)] leading-relaxed">
-                  “{item.quote}”
-                </p>
-                <footer className="space-y-0.5 border-t border-[var(--app-border)] pt-3">
-                  <div className="text-sm font-semibold text-[var(--app-text)]">{item.name}</div>
-                  <div className="text-xs text-[var(--app-text-subtle)]">{item.role}</div>
-                </footer>
-              </blockquote>
+                <div className="space-y-2">
+                  <h3 className="font-[var(--font-display)] text-lg font-semibold text-[var(--app-text)]">
+                    {item.title}
+                  </h3>
+                  <p className="text-sm text-[var(--app-text-muted)] leading-relaxed">{item.body}</p>
+                </div>
+                <span className="text-xs font-semibold text-accent inline-flex items-center gap-1">
+                  Explore workflow <ArrowRight className="w-3.5 h-3.5" />
+                </span>
+              </Link>
             ))}
           </div>
         </section>
@@ -750,9 +800,11 @@ export function LandingView() {
             )}
             <button
               type="submit"
-              className="px-5 py-2.5 rounded-xl btn-accent text-sm font-semibold"
+              disabled={contactBusy}
+              className="px-5 py-2.5 rounded-xl btn-accent text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-60"
             >
-              Send Message
+              {contactBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+              {contactBusy ? 'Sending…' : 'Send Message'}
             </button>
           </form>
         </section>
@@ -846,21 +898,28 @@ export function LandingView() {
         </div>
       )}
 
-      {/* Quiet Footer */}
-      <footer className="border-t border-[var(--app-border)] py-8 px-5 sm:px-8 mt-8">
-        <div className="max-w-[1280px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[var(--app-text-subtle)]">
-          <div className="font-[var(--font-display)] font-semibold text-sm text-[var(--app-text)]">
-            AI Clip Studio
+      {/* Rich SEO Footer with Internal Links */}
+      <footer className="border-t border-[var(--app-border)] py-10 px-5 sm:px-8 mt-8">
+        <div className="max-w-[1280px] mx-auto space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="font-[var(--font-display)] font-semibold text-sm text-[var(--app-text)]">
+              AI Clip Studio
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[var(--app-text-muted)]">
+              {PUBLIC_SEO_PAGES.filter((p) => p.showInFooter).map((lnk) => (
+                <Link key={lnk.path} to={lnk.path} className="hover:text-[var(--app-text)]">
+                  {lnk.navLabel || lnk.title}
+                </Link>
+              ))}
+              <Link to="/themes" className="hover:text-[var(--app-text)]">20 Themes</Link>
+              <Link to="/login" className="hover:text-[var(--app-text)]">Sign In</Link>
+              <Link to="/signup" className="hover:text-[var(--app-text)]">Sign Up</Link>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-5">
-            <a href="#features" className="hover:text-[var(--app-text)]">Features</a>
-            <a href="#workflow" className="hover:text-[var(--app-text)]">Workflow</a>
-            <a href="#pricing" className="hover:text-[var(--app-text)]">Pricing</a>
-            <Link to="/themes" className="hover:text-[var(--app-text)]">20 Themes</Link>
-            <Link to="/login" className="hover:text-[var(--app-text)]">Sign In</Link>
-            <Link to="/signup" className="hover:text-[var(--app-text)]">Sign Up</Link>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[var(--app-text-subtle)] border-t border-[var(--app-border)] pt-4">
+            <div>© {new Date().getFullYear()} AI Clip Studio. All rights reserved.</div>
+            <div>Turn long videos into vertical Shorts with AI.</div>
           </div>
-          <div>© {new Date().getFullYear()} AI Clip Studio</div>
         </div>
       </footer>
     </div>

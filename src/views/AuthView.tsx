@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Check, Copy, Eye, EyeOff, Loader2, Mail, Scissors } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useStudio } from '../context/StudioContext';
+import { trackEvent } from '../utils/analytics';
 
 type AuthMode = 'signin' | 'signup' | 'forgot';
 
@@ -51,8 +52,10 @@ export function AuthView({ initialMode = 'signin' }: { initialMode?: AuthMode })
     setInfoMsg('');
     setUnauthorizedHost('');
     setBusy('google');
+    trackEvent('signup_started', { path: mode === 'signup' ? '/signup' : '/login' });
     try {
       const user = await loginWithGoogle();
+      trackEvent('signup_completed', { path: mode === 'signup' ? '/signup' : '/login', userId: user.uid });
       toast(`Welcome, ${user.displayName || user.email || 'creator'}!`, 'success');
       navigate('/dashboard');
     } catch (err) {
@@ -101,7 +104,9 @@ export function AuthView({ initialMode = 'signin' }: { initialMode?: AuthMode })
           setErrorMsg('Password must be at least 6 characters long.');
           return;
         }
-        await registerWithEmail(name, cleanEmail, password);
+        trackEvent('signup_started', { path: '/signup' });
+        const created = await registerWithEmail(name, cleanEmail, password);
+        trackEvent('signup_completed', { path: '/signup', userId: created.uid });
         toast('Account created! Verification email sent.', 'success');
         navigate('/dashboard');
       } else {

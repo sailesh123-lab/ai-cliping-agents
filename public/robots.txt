@@ -1,5 +1,20 @@
 User-agent: *
 Allow: /
 Disallow: /api/
+Disallow: /dashboard
+Disallow: /agent
+Disallow: /library
+Disallow: /candidates
+Disallow: /editor
+Disallow: /exports
+Disallow: /connections
+Disallow: /colab
+Disallow: /models
+Disallow: /pipeline
+Disallow: /subscription
+Disallow: /admin
+Disallow: /settings
+Disallow: /login
+Disallow: /signup
 
 Sitemap: https://ai-cliping-agents.onrender.com/sitemap.xml

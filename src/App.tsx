@@ -1,5 +1,9 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { useEffect } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Layout } from './components/Layout';
+import { PUBLIC_SEO_PAGES } from './seo/pages';
+import { syncClientSeoForPath } from './utils/analytics';
+import { SeoPageView } from './views/SeoPageView';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { PreferencesProvider } from './context/PreferencesContext';
 import { StudioProvider } from './context/StudioContext';
@@ -49,9 +53,19 @@ function StudioRoute({ children }: { children: React.ReactNode }) {
   return <Layout>{children}</Layout>;
 }
 
+function RouteSeoSync() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    syncClientSeoForPath(pathname);
+  }, [pathname]);
+  return null;
+}
+
 export default function App() {
+  const seoSubPages = PUBLIC_SEO_PAGES.filter((p) => p.path !== '/');
   return (
     <BrowserRouter>
+      <RouteSeoSync />
       <AuthProvider>
         <PreferencesProvider>
           <StudioProvider>
@@ -59,6 +73,9 @@ export default function App() {
               {/* Public Pages */}
               <Route path="/" element={<RootRoute />} />
               <Route path="/landing" element={<LandingView />} />
+              {seoSubPages.map((page) => (
+                <Route key={page.path} path={page.path} element={<SeoPageView page={page} />} />
+              ))}
               <Route path="/login" element={<AuthView initialMode="signin" />} />
               <Route path="/signup" element={<AuthView initialMode="signup" />} />
 

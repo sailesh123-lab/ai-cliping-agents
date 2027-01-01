@@ -6,33 +6,58 @@
     <priority>1.0</priority>
   </url>
   <url>
-    <loc>https://ai-cliping-agents.onrender.com/landing</loc>
+    <loc>https://ai-cliping-agents.onrender.com/ai-clip-generator</loc>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://ai-cliping-agents.onrender.com/hook-timeline</loc>
+    <loc>https://ai-cliping-agents.onrender.com/long-video-to-shorts</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+  </url>
+  <url>
+    <loc>https://ai-cliping-agents.onrender.com/youtube-shorts-maker</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+  </url>
+  <url>
+    <loc>https://ai-cliping-agents.onrender.com/podcast-to-shorts</loc>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://ai-cliping-agents.onrender.com/stories</loc>
+    <loc>https://ai-cliping-agents.onrender.com/ai-video-editor</loc>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://ai-cliping-agents.onrender.com/themes</loc>
+    <loc>https://ai-cliping-agents.onrender.com/pricing</loc>
     <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://ai-cliping-agents.onrender.com/about</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.6</priority>
+  </url>
+  <url>
+    <loc>https://ai-cliping-agents.onrender.com/contact</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.6</priority>
+  </url>
+  <url>
+    <loc>https://ai-cliping-agents.onrender.com/blog</loc>
+    <changefreq>weekly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://ai-cliping-agents.onrender.com/login</loc>
+    <loc>https://ai-cliping-agents.onrender.com/privacy</loc>
     <changefreq>monthly</changefreq>
-    <priority>0.6</priority>
+    <priority>0.4</priority>
   </url>
   <url>
-    <loc>https://ai-cliping-agents.onrender.com/signup</loc>
+    <loc>https://ai-cliping-agents.onrender.com/terms</loc>
     <changefreq>monthly</changefreq>
-    <priority>0.6</priority>
+    <priority>0.4</priority>
   </url>
 </urlset>
