@@ -233,39 +233,40 @@ export function listFreeImageModels(): FreeImageModelInfo[] {
   return [
     {
       id: 'auto_best_free',
-      label: 'Auto Best AI Art (Real Photo / FLUX-Realism Cascade — Recommended)',
+      label: 'Auto Best AI Art (FLUX.1-Krea-dev + Multi-Space Cascade — Recommended)',
       provider: 'Smart Cascade',
       costNote: hfConfigured
-        ? 'HF FLUX.1 + FLUX-Realism Ready'
-        : '100% Free · FLUX-Realism + Pollinations + HF ZeroGPU',
+        ? 'HF Router + FLUX.1-Krea-dev Ready'
+        : '100% Free · FLUX.1-Krea-dev + Qwen-Image + FLUX-Realism',
       configured: true,
       featured: true,
       description:
-        'Prioritizes ultra-realistic photography models (HF FLUX.1 → Pollinations FLUX-Realism → Pollinations FLUX → HF ZeroGPU Spaces) before ever falling back to vector SVG.',
-      speedNote: '~4–12s',
-    },
-    {
-      id: 'pollinations_flux_realism',
-      label: 'Pollinations FLUX-Realism (Ultra-Photorealistic — Free)',
-      provider: 'Pollinations',
-      costNote: process.env.POLLINATIONS_API_KEY?.trim() ? 'Free + API Key Ready' : '100% Free · No API Key Required',
-      configured: true,
-      featured: true,
-      description:
-        'Best zero-key photorealistic model with automatic prompt enhancement for natural human faces, DSLR lighting, cars, and cinematic real-world scenes.',
-      speedNote: '~4–10s',
+        'Tries flagship photorealistic open-source models in order (HF FLUX.1-Krea-dev → Qwen-Image 2512 → Pollinations FLUX-Realism → FLUX.1 Schnell → RealVisXL V5.0) before ever falling back to vector SVG.',
+      speedNote: '~10–25s',
     },
     {
       id: 'hf_space_flux_krea',
-      label: 'FLUX.1-Krea-dev (Ultra-Real Open-Source — HF Space)',
+      label: 'FLUX.1-Krea-dev (Flagship Photorealism — Free HF Space)',
       provider: 'Hugging Face Space',
-      costNote: hfConfigured ? 'Free · HF Token Authenticated' : 'Free · HF ZeroGPU Queue',
+      costNote: hfConfigured ? 'Free · HF Token Authenticated' : '100% Free · No API Key Needed',
       configured: true,
       featured: true,
       description:
-        'Black Forest Labs FLUX.1-Krea-dev — tuned specifically for natural, non-plastic photography with realistic film grain and skin detail.',
-      speedNote: '~10–25s',
+        'Black Forest Labs FLUX.1-Krea-dev — tuned specifically for natural, non-plastic photography with realistic film grain, skin detail, and cinema lighting.',
+      speedNote: '~16–26s',
     },
+    {
+      id: 'pollinations_flux_realism',
+      label: 'Pollinations FLUX-Realism (Fast Photorealistic — Free)',
+      provider: 'Pollinations',
+      costNote: process.env.POLLINATIONS_API_KEY?.trim() ? 'Free + API Key Ready' : 'Free · Rate-Limited Anonymously',
+      configured: true,
+      featured: true,
+      description:
+        'Fast photorealistic model with automatic prompt enhancement for natural faces, DSLR lighting, cars, and cinematic scenes (best with optional POLLINATIONS_API_KEY).',
+      speedNote: '~4–10s',
+    },
+
     {
       id: 'hf_space_realvisxl',
       label: 'RealVisXL V5.0 (DSLR Photo Realism — HF Space)',
@@ -511,9 +512,160 @@ export function enhancePrompt(rawPrompt: string, artStyle: string, _language?: L
   return `${rawPrompt.trim()}, ${suffix}, expressive focal subject, vivid contrast, clean composition, no text, no captions, no watermark, no blurry artifacts`;
 }
 
-// Short cooldowns so batch scene generation does not stall repeatedly on IP-throttled free endpoints
-let hfZeroGpuCooldownUntil = 0;
+// Short per-provider cooldowns so one busy free endpoint never stalls the whole cascade
+const spaceCooldownUntil = new Map<string, number>();
 let pollinationsCooldownUntil = 0;
+
+function isSpaceCoolingDown(id: string): boolean {
+  const until = spaceCooldownUntil.get(id) ?? 0;
+  return Date.now() < until;
+}
+
+function markSpaceCooldown(id: string, ms = 60 * 1000) {
+  spaceCooldownUntil.set(id, Date.now() + ms);
+}
+
+async function runPhotorealGradioSpace(opts: {
+  id: 'hf_space_flux_krea' | 'hf_space_realvisxl' | 'hf_space_juggernaut_xl' | 'hf_space_qwen_image' | 'hf_space_z_image_turbo';
+  prompt: string;
+  width: number;
+  height: number;
+  aspectRatio: '9:16' | '16:9';
+  seed: number;
+  fastSteps?: boolean;
+}): Promise<{ ok: boolean; dataUrl?: string; message: string }> {
+  const neg =
+    'cartoon, anime, illustration, vector, 3d render, plastic skin, deformed hands, extra fingers, blurry, lowres, watermark, text, logo';
+
+  const cfg =
+    opts.id === 'hf_space_flux_krea'
+      ? {
+          label: 'FLUX.1-Krea-dev',
+          base: 'https://black-forest-labs-flux-1-krea-dev.hf.space',
+          endpoint: 'infer',
+          data: [opts.prompt, opts.seed, false, opts.width, opts.height, 4.5, opts.fastSteps ? 18 : 24],
+        }
+      : opts.id === 'hf_space_qwen_image'
+      ? {
+          label: 'Qwen-Image 2512',
+          base: 'https://qwen-qwen-image-2512.hf.space',
+          endpoint: 'infer',
+          data: [opts.prompt, opts.seed, false, opts.aspectRatio, 4, opts.fastSteps ? 24 : 32, true],
+        }
+      : opts.id === 'hf_space_z_image_turbo'
+      ? {
+          label: 'Z-Image-Turbo',
+          base: 'https://tongyi-mai-z-image-turbo.hf.space',
+          endpoint: 'generate',
+          data: [
+            opts.prompt,
+            opts.aspectRatio === '9:16' ? '720x1280 ( 9:16 )' : '1280x720 ( 16:9 )',
+            opts.seed,
+            8,
+            3,
+            false,
+            [],
+          ],
+        }
+      : opts.id === 'hf_space_realvisxl'
+      ? {
+          label: 'RealVisXL V5.0',
+          base: 'https://seawolf2357-realvisxl-v5.hf.space',
+          endpoint: 'generate',
+          data: ['REALVISXL V5.0', opts.prompt, neg, true, '3840 x 2160', opts.seed, opts.width, opts.height, 3.0, opts.fastSteps ? 22 : 26, false, 1],
+        }
+      : {
+          label: 'Juggernaut XL v9',
+          base: 'https://artificialguybr-juggernaut-xl-free-demo.hf.space',
+          endpoint: 'run',
+          data: [
+            'RunDiffusion/Juggernaut-XL-v9',
+            opts.prompt,
+            neg,
+            opts.seed,
+            opts.width,
+            opts.height,
+            7,
+            opts.fastSteps ? 22 : 26,
+            'DPM++ 2M SDE Karras',
+            opts.aspectRatio === '9:16' ? '896 x 1152' : '1152 x 896',
+          ],
+        };
+
+  try {
+    const hfTok = process.env.HF_TOKEN?.trim();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (hfTok) headers.Authorization = `Bearer ${hfTok}`;
+
+    const callUrl = `${cfg.base}/gradio_api/call/${cfg.endpoint}`;
+    const startRes = await fetch(callUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ data: cfg.data }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!startRes.ok) throw new Error(`HTTP ${startRes.status}`);
+    const { event_id: eventId } = (await startRes.json()) as { event_id?: string };
+    if (!eventId) throw new Error('No event_id returned');
+
+    const sseRes = await fetch(`${callUrl}/${encodeURIComponent(eventId)}`, {
+      headers: hfTok ? { Authorization: `Bearer ${hfTok}` } : {},
+      signal: AbortSignal.timeout(opts.fastSteps ? 36000 : 45000),
+    });
+    const sseText = await sseRes.text();
+    if (/event:\s*error/i.test(sseText)) {
+      throw new Error('ZeroGPU quota busy');
+    }
+    const dataLine = sseText
+      .split('\n')
+      .filter((l) => l.startsWith('data:'))
+      .pop();
+    if (!dataLine) throw new Error('No image event returned');
+
+    const rawParsed = JSON.parse(dataLine.slice(5).trim()) as unknown;
+    const findImageObj = (val: unknown): { url?: string; path?: string } | undefined => {
+      if (!val) return undefined;
+      if (Array.isArray(val)) {
+        for (const item of val) {
+          const found = findImageObj(item);
+          if (found) return found;
+        }
+        return undefined;
+      }
+      if (typeof val === 'object') {
+        const obj = val as { url?: string; path?: string; image?: unknown };
+        if (typeof obj.url === 'string' && obj.url.startsWith('http')) return obj;
+        if (typeof obj.path === 'string' && obj.path.length > 0) return obj;
+        if (obj.image) return findImageObj(obj.image);
+      }
+      return undefined;
+    };
+
+    const imgMeta = findImageObj(rawParsed);
+    const imgUrl =
+      imgMeta?.url && imgMeta.url.startsWith(`${cfg.base}/`)
+        ? imgMeta.url
+        : imgMeta?.path
+        ? `${cfg.base}/gradio_api/file=${imgMeta.path}`
+        : '';
+    if (!imgUrl) throw new Error('No image URL returned');
+
+    const dataUrl = await fetchImageUrlAsDataUrl(
+      imgUrl,
+      hfTok ? { Authorization: `Bearer ${hfTok}` } : {}
+    );
+    return {
+      ok: true,
+      dataUrl,
+      message: `Generated high-resolution ${opts.width}×${opts.height} photo via ${cfg.label}.`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: `${cfg.label}: ${err instanceof Error ? err.message : 'Space unavailable.'}`,
+    };
+  }
+}
 
 function sanitizeAndSizeSvg(rawSvg: string, aspectRatio: '9:16' | '16:9'): string | null {
   const match = rawSvg.match(/<svg[\s\S]*?<\/svg>/i);
@@ -963,10 +1115,11 @@ export async function generateFreeSceneImage(params: {
     };
   }
 
-  // 0B. Smart Cascade ("auto_best_free"): ALWAYS try real AI raster image models first (never jump straight to cartoon SVG)
+  // 0B. Smart Cascade ("auto_best_free"): prioritize flagship real raster AI models before ever touching SVG
   if (params.modelId === 'auto_best_free') {
+    // 1. Direct HF Router API if HF_TOKEN is configured (fastest, highest reliability)
     if (process.env.HF_TOKEN?.trim()) {
-      for (const routerId of ['hf_flux_schnell', 'hf_z_image_turbo'] as const) {
+      for (const routerId of ['hf_flux_schnell', 'hf_z_image_turbo', 'hf_qwen_image'] as const) {
         const routerRes = await runHfRouterImage({
           modelId: routerId,
           prompt,
@@ -985,9 +1138,33 @@ export async function generateFreeSceneImage(params: {
       }
     }
 
-    // 1. Free real photorealistic AI images via Pollinations FLUX-Realism (then FLUX)
+    // 2. Proven free flagship open-source Space: FLUX.1-Krea-dev (ultra-natural photorealism)
+    if (!isSpaceCoolingDown('hf_space_flux_krea')) {
+      const kreaRes = await runPhotorealGradioSpace({
+        id: 'hf_space_flux_krea',
+        prompt,
+        width,
+        height,
+        aspectRatio: params.aspectRatio,
+        seed: baseSeed,
+        fastSteps: true,
+      });
+      if (kreaRes.ok && kreaRes.dataUrl) {
+        return {
+          ok: true,
+          modelUsed: 'hf_space_flux_krea',
+          dataUrl: kreaRes.dataUrl,
+          message: kreaRes.message,
+        };
+      }
+      markSpaceCooldown('hf_space_flux_krea', 45 * 1000);
+    }
+
+    // 3. Pollinations FLUX-Realism (fast; skip paywalled anonymous `flux` model unless key is set)
     if (Date.now() > pollinationsCooldownUntil) {
-      const polModels = ['flux-realism', 'flux'] as const;
+      const polModels = process.env.POLLINATIONS_API_KEY?.trim()
+        ? (['flux-realism', 'flux'] as const)
+        : (['flux-realism'] as const);
       for (const polModel of polModels) {
         try {
           const url =
@@ -999,7 +1176,7 @@ export async function generateFreeSceneImage(params: {
           }
           const res = await fetch(url, {
             headers: polHeaders,
-            signal: AbortSignal.timeout(30000),
+            signal: AbortSignal.timeout(22000),
           });
           const ct = res.headers.get('content-type') || '';
           if (res.ok && ct.startsWith('image/')) {
@@ -1010,23 +1187,47 @@ export async function generateFreeSceneImage(params: {
               ok: true,
               modelUsed,
               dataUrl: `data:${ct.split(';')[0]};base64,${buf.toString('base64')}`,
-              message: `Generated ultra-realistic ${polWidth}×${polHeight} image via Pollinations ${polModel === 'flux-realism' ? 'FLUX-Realism' : 'FLUX'}.`,
+              message: `Generated photorealistic ${polWidth}×${polHeight} image via Pollinations ${polModel === 'flux-realism' ? 'FLUX-Realism' : 'FLUX'}.`,
             };
           }
           if (res.status === 402 || res.status === 429 || res.status === 503) {
-            await new Promise((r) => setTimeout(r, 2000));
-            if (polModel === 'flux') {
-              pollinationsCooldownUntil = Date.now() + 90 * 1000;
-            }
+            pollinationsCooldownUntil = Date.now() + 60 * 1000;
           }
         } catch {
-          await new Promise((r) => setTimeout(r, 1200));
+          pollinationsCooldownUntil = Date.now() + 30 * 1000;
         }
       }
     }
 
-    // 2. Free real FLUX.1 Schnell via Hugging Face ZeroGPU Space
-    if (Date.now() > hfZeroGpuCooldownUntil) {
+    // 4. Secondary free HF ZeroGPU photorealistic Spaces (independent per-space cooldowns)
+    for (const spaceId of [
+      'hf_space_qwen_image',
+      'hf_space_z_image_turbo',
+      'hf_space_realvisxl',
+    ] as const) {
+      if (isSpaceCoolingDown(spaceId)) continue;
+      const spaceRes = await runPhotorealGradioSpace({
+        id: spaceId,
+        prompt,
+        width,
+        height,
+        aspectRatio: params.aspectRatio,
+        seed: baseSeed,
+        fastSteps: true,
+      });
+      if (spaceRes.ok && spaceRes.dataUrl) {
+        return {
+          ok: true,
+          modelUsed: spaceId,
+          dataUrl: spaceRes.dataUrl,
+          message: spaceRes.message,
+        };
+      }
+      markSpaceCooldown(spaceId, 60 * 1000);
+    }
+
+    // 5. Fallback FLUX.1 Schnell Space
+    if (!isSpaceCoolingDown('hf_space_flux_schnell')) {
       const spaceRes = await runHfGradioSpaceImage({
         modelId: 'hf_space_flux_schnell',
         prompt,
@@ -1044,10 +1245,10 @@ export async function generateFreeSceneImage(params: {
           message: spaceRes.message,
         };
       }
-      hfZeroGpuCooldownUntil = Date.now() + 3 * 60 * 1000;
+      markSpaceCooldown('hf_space_flux_schnell', 60 * 1000);
     }
 
-    // 3. Last-resort Gemini vector illustration so the scene is never blank
+    // 6. Last-resort Gemini vector illustration so the scene is never blank
     if (process.env.GEMINI_API_KEY?.trim()) {
       const gemRes = await generateGeminiVectorSceneArt({
         prompt: params.prompt,
@@ -1166,93 +1367,20 @@ export async function generateFreeSceneImage(params: {
     params.modelId === 'hf_space_realvisxl' ||
     params.modelId === 'hf_space_juggernaut_xl'
   ) {
-    const neg = 'cartoon, anime, illustration, vector, 3d render, plastic skin, deformed, blurry, watermark, text';
-    const spaceCfg =
-      params.modelId === 'hf_space_flux_krea'
-        ? {
-            label: 'FLUX.1-Krea-dev',
-            base: 'https://black-forest-labs-flux-1-krea-dev.hf.space',
-            endpoint: 'infer',
-            data: [prompt, baseSeed, false, width, height, 4.5, 24],
-          }
-        : params.modelId === 'hf_space_realvisxl'
-        ? {
-            label: 'RealVisXL V5.0',
-            base: 'https://seawolf2357-realvisxl-v5.hf.space',
-            endpoint: 'generate',
-            data: ['REALVISXL V5.0', prompt, neg, true, '3840 x 2160', baseSeed, width, height, 3.0, 26, false, 1],
-          }
-        : {
-            label: 'Juggernaut XL v9',
-            base: 'https://artificialguybr-juggernaut-xl-free-demo.hf.space',
-            endpoint: 'run',
-            data: [
-              'RunDiffusion/Juggernaut-XL-v9',
-              prompt,
-              neg,
-              baseSeed,
-              width,
-              height,
-              7,
-              26,
-              'DPM++ 2M SDE Karras',
-              params.aspectRatio === '9:16' ? '896 x 1152' : '1152 x 896',
-            ],
-          };
-
-    try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      const hfTok = process.env.HF_TOKEN?.trim();
-      if (hfTok) headers.Authorization = `Bearer ${hfTok}`;
-      const callUrl = `${spaceCfg.base}/gradio_api/call/${spaceCfg.endpoint}`;
-      const startRes = await fetch(callUrl, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ data: spaceCfg.data }),
-        signal: AbortSignal.timeout(12000),
-      });
-      if (!startRes.ok) throw new Error(`HTTP ${startRes.status}`);
-      const { event_id: eventId } = (await startRes.json()) as { event_id?: string };
-      if (!eventId) throw new Error('No event_id returned');
-      const sseRes = await fetch(`${callUrl}/${encodeURIComponent(eventId)}`, {
-        headers: hfTok ? { Authorization: `Bearer ${hfTok}` } : {},
-        signal: AbortSignal.timeout(35000),
-      });
-      const sseText = await sseRes.text();
-      if (/event:\s*error/i.test(sseText)) {
-        throw new Error('ZeroGPU quota busy — try Pollinations FLUX-Realism or add free HF_TOKEN.');
-      }
-      const dataLine = sseText
-        .split('\n')
-        .filter((l) => l.startsWith('data:'))
-        .pop();
-      if (!dataLine) throw new Error('No image event returned');
-      const parsed = JSON.parse(dataLine.slice(5).trim()) as Array<{ url?: string; path?: string }>;
-      const imgMeta = Array.isArray(parsed) ? parsed[0] : undefined;
-      const imgUrl =
-        imgMeta?.url && imgMeta.url.startsWith(`${spaceCfg.base}/`)
-          ? imgMeta.url
-          : imgMeta?.path
-          ? `${spaceCfg.base}/gradio_api/file=${imgMeta.path}`
-          : '';
-      if (!imgUrl) throw new Error('No image URL returned');
-      const dataUrl = await fetchImageUrlAsDataUrl(
-        imgUrl,
-        hfTok ? { Authorization: `Bearer ${hfTok}` } : {}
-      );
-      return {
-        ok: true,
-        modelUsed: params.modelId,
-        dataUrl,
-        message: `Generated photorealistic image via ${spaceCfg.label}.`,
-      };
-    } catch (err) {
-      return {
-        ok: false,
-        modelUsed: params.modelId,
-        message: `${spaceCfg.label}: ${err instanceof Error ? err.message : 'Space unavailable.'}`,
-      };
-    }
+    const res = await runPhotorealGradioSpace({
+      id: params.modelId,
+      prompt,
+      width,
+      height,
+      aspectRatio: params.aspectRatio,
+      seed: baseSeed,
+    });
+    return {
+      ok: res.ok,
+      modelUsed: params.modelId,
+      dataUrl: res.dataUrl,
+      message: res.message,
+    };
   }
 
   // 3. Pollinations FLUX / FLUX-Realism (free keyless, with 1 retry on transient rate-limit/timeout)
@@ -1630,9 +1758,9 @@ export async function generateBatchSceneImages(params: {
       });
       if (res.ok && res.dataUrl) {
         dataUrls[idx] = res.dataUrl;
-      } else if (isPollinations && Date.now() > hfZeroGpuCooldownUntil) {
+      } else if (isPollinations && !isSpaceCoolingDown('hf_space_flux_krea')) {
         const spaceFallback = await generateFreeSceneImage({
-          modelId: 'hf_space_flux_schnell',
+          modelId: 'hf_space_flux_krea',
           prompt: params.prompts[idx] || '',
           artStyle: params.artStyle,
           aspectRatio: params.aspectRatio,
@@ -1641,7 +1769,7 @@ export async function generateBatchSceneImages(params: {
           dataUrls[idx] = spaceFallback.dataUrl;
           activeModel = spaceFallback.modelUsed;
         } else {
-          hfZeroGpuCooldownUntil = Date.now() + 3 * 60 * 1000;
+          markSpaceCooldown('hf_space_flux_krea', 60 * 1000);
           warnings.push(`Scene ${idx + 1}: ${res.message}`);
         }
       } else {

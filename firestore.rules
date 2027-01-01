@@ -1,0 +1,245 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core helpers
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'sanjitapandey978@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidWidgets(w) {
+      return w is map
+        && w.keys().hasAll([
+          'showHero',
+          'showKpis',
+          'showPipelineChart',
+          'showShortcuts',
+          'showRecentRuns',
+          'showTopCandidates'
+        ])
+        && w.keys().hasOnly([
+          'showHero',
+          'showKpis',
+          'showPipelineChart',
+          'showShortcuts',
+          'showRecentRuns',
+          'showTopCandidates'
+        ])
+        && w.showHero is bool
+        && w.showKpis is bool
+        && w.showPipelineChart is bool
+        && w.showShortcuts is bool
+        && w.showRecentRuns is bool
+        && w.showTopCandidates is bool;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() <= 120
+        && (!('email' in data) || (data.email is string && data.email.size() <= 180))
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPreferences(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'theme',
+          'themeId',
+          'accentColor',
+          'fontSize',
+          'fontFamily',
+          'density',
+          'sidebarMode',
+          'sidebarPosition',
+          'animationsEnabled',
+          'language',
+          'defaultAspectRatio',
+          'defaultCaptionStyle',
+          'defaultExportQuality',
+          'notificationsEnabled',
+          'widgets',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'theme',
+          'themeId',
+          'accentColor',
+          'customAccentHex',
+          'customBgHex',
+          'fontSize',
+          'fontFamily',
+          'density',
+          'sidebarMode',
+          'sidebarPosition',
+          'animationsEnabled',
+          'language',
+          'defaultAspectRatio',
+          'defaultCaptionStyle',
+          'defaultExportQuality',
+          'notificationsEnabled',
+          'widgets',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.theme in ['dark', 'light']
+        && data.themeId is string
+        && data.themeId.size() >= 2
+        && data.themeId.size() <= 40
+        && data.themeId.matches('^[a-z0-9\\-]+$')
+        && data.accentColor in ['orange', 'cobalt', 'emerald', 'rose']
+        && (!('customAccentHex' in data) || (
+          data.customAccentHex is string
+          && data.customAccentHex.size() <= 7
+          && data.customAccentHex.matches('^(|#[0-9a-fA-F]{6})$')
+        ))
+        && (!('customBgHex' in data) || (
+          data.customBgHex is string
+          && data.customBgHex.size() <= 7
+          && data.customBgHex.matches('^(|#[0-9a-fA-F]{6})$')
+        ))
+        && data.fontSize in ['small', 'medium', 'large']
+        && data.fontFamily in ['jakarta', 'manrope', 'system', 'mono']
+        && data.density in ['comfortable', 'compact']
+        && data.sidebarMode in ['expanded', 'compact']
+        && data.sidebarPosition in ['left', 'right']
+        && data.animationsEnabled is bool
+        && data.language in ['english', 'hinglish', 'hindi']
+        && data.defaultAspectRatio in ['9:16', '16:9', '1:1']
+        && data.defaultCaptionStyle in ['clean', 'bold', 'gaming', 'minimal', 'highlighted']
+        && data.defaultExportQuality in ['720p', '1080p']
+        && data.notificationsEnabled is bool
+        && isValidWidgets(data.widgets)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Admin marker collection (read-only for self/admin, no client writes)
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Private user profiles (PII strictly owner-only or verified admin)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && (isOwner(userId) || isAdmin())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'updatedAt'])) ||
+          isAdmin()
+        );
+
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+
+      // Per-user UI theme and workspace preferences (isolated strictly to userId)
+      match /preferences/{prefId} {
+        allow get: if isValidId(userId) && isValidId(prefId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isAdmin() || (isSignedIn() && resource.data.ownerId == request.auth.uid));
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(prefId)
+          && isOwner(userId)
+          && isValidUserPreferences(incoming(), userId)
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(prefId)
+          && isValidUserPreferences(incoming(), userId)
+          && (isOwner(userId) || isAdmin())
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
+              'theme',
+              'themeId',
+              'accentColor',
+              'customAccentHex',
+              'customBgHex',
+              'fontSize',
+              'fontFamily',
+              'density',
+              'sidebarMode',
+              'sidebarPosition',
+              'animationsEnabled',
+              'language',
+              'defaultAspectRatio',
+              'defaultCaptionStyle',
+              'defaultExportQuality',
+              'notificationsEnabled',
+              'widgets',
+              'updatedAt'
+            ])) ||
+            isAdmin()
+          );
+
+        allow delete: if isValidId(userId) && isValidId(prefId) && (isOwner(userId) || isAdmin());
+      }
+    }
+  }
+}

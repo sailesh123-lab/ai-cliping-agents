@@ -157,18 +157,18 @@ export function DashboardView() {
       {/* Top Split Hero */}
       {w.showHero && (
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        <div className="lg:col-span-7 rounded-xl glass-card p-6 sm:p-8 flex flex-col justify-between gap-6">
-          <div className="space-y-3">
+        <div className="lg:col-span-7 rounded-2xl glass-card p-5 sm:p-8 flex flex-col justify-between gap-5 sm:gap-6">
+          <div className="space-y-2.5 sm:space-y-3">
             <div className="text-[12px] font-medium text-accent">
               {greetingPrefix} · Shorts &amp; Long-Form
             </div>
             <h2
-              className="font-[var(--font-display)] text-2xl sm:text-4xl font-bold text-[var(--app-text)] tracking-tight leading-[1.12]"
+              className="font-[var(--font-display)] text-[1.6rem] sm:text-4xl font-bold text-[var(--app-text)] tracking-tight leading-[1.12]"
               style={{ textWrap: 'balance' }}
             >
               Find, review, and cut high-retention clips in one studio
             </h2>
-            <p className="text-[14.5px] text-[var(--app-text-muted)] leading-relaxed max-w-xl">
+            <p className="text-[13.5px] sm:text-[14.5px] text-[var(--app-text-muted)] leading-relaxed max-w-xl">
               Run discovery commands, verify source permissions in the Review Pipeline, score moments
               from transcripts, and render crisp 9:16 exports.
             </p>
@@ -189,27 +189,27 @@ export function DashboardView() {
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
                   placeholder='Ask the agent: "Find 5 GTA 6 Hindi gaming videos"...'
-                  className="w-full pl-10 pr-4 py-2.5 rounded-lg bg-[var(--app-canvas)] border border-[var(--app-border)] focus:border-[var(--app-accent)] focus:outline-none text-[13.5px] text-[var(--app-text)] placeholder:text-[var(--app-text-subtle)] transition-colors"
+                  className="w-full min-h-[46px] pl-10 pr-4 py-2.5 rounded-xl bg-[var(--app-canvas)] border border-[var(--app-border)] focus:border-[var(--app-accent)] focus:outline-none text-[15px] sm:text-[13.5px] text-[var(--app-text)] placeholder:text-[var(--app-text-subtle)] transition-colors"
                 />
               </div>
               <button
                 type="submit"
                 disabled={running || !prompt.trim()}
-                className="px-5 py-2.5 rounded-lg btn-accent disabled:opacity-50 text-[13.5px] font-semibold flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+                className="min-h-[46px] px-5 py-2.5 rounded-xl btn-accent disabled:opacity-50 text-[13.5px] font-semibold flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
               >
                 <Send className="w-4 h-4" />
                 {running ? 'Running…' : 'Run Command'}
               </button>
             </form>
 
-            <div className="flex flex-wrap gap-2">
+            <div className="flex overflow-x-auto no-scrollbar sm:flex-wrap gap-2 pb-0.5 -mx-1 px-1">
               {QUICK_COMMANDS.map((cmd) => (
                 <button
                   key={cmd}
                   type="button"
                   disabled={running}
                   onClick={() => void handleLaunch(cmd)}
-                  className="text-[12px] text-[var(--app-text-muted)] hover:text-[var(--app-text)] bg-[var(--app-elevated)]/60 hover:bg-[var(--app-elevated)] border border-[var(--app-border)] rounded-md px-2.5 py-1.5 transition-colors text-left"
+                  className="text-[12px] text-[var(--app-text-muted)] hover:text-[var(--app-text)] bg-[var(--app-elevated)]/70 hover:bg-[var(--app-elevated)] border border-[var(--app-border)] rounded-lg px-3 py-2 transition-colors text-left whitespace-nowrap sm:whitespace-normal shrink-0 sm:shrink"
                 >
                   {cmd}
                 </button>
@@ -219,31 +219,31 @@ export function DashboardView() {
         </div>
 
         {/* Visual Anchor Card */}
-        <div className="lg:col-span-5 relative overflow-hidden rounded-xl border border-white/[0.08] min-h-[260px] flex flex-col justify-end">
+        <div className="lg:col-span-5 relative overflow-hidden rounded-2xl border border-white/[0.08] min-h-[220px] sm:min-h-[260px] flex flex-col justify-end">
           <img
             src={gamingHero}
             alt="Video editing workstation showing timeline and clips"
             className="absolute inset-0 w-full h-full object-cover"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-[#09090B] via-[#09090B]/65 to-transparent" />
-          <div className="relative z-10 p-6 space-y-4">
+          <div className="relative z-10 p-5 sm:p-6 space-y-3.5 sm:space-y-4">
             <div className="space-y-1">
               <div className="text-[12px] text-zinc-300 font-medium">Review-First Workflow</div>
-              <div className="font-[var(--font-display)] text-lg font-semibold text-white">
+              <div className="font-[var(--font-display)] text-[17px] sm:text-lg font-semibold text-white leading-snug">
                 Keep source rights verified before every render
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
               <Link
                 to="/pipeline"
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-white text-zinc-950 hover:bg-zinc-200 text-[13px] font-semibold transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 text-[13px] font-semibold transition-colors whitespace-nowrap"
               >
                 Open Review Pipeline
                 <ArrowUpRight className="w-4 h-4" />
               </Link>
               <Link
                 to="/library"
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-black/55 hover:bg-black/75 border border-white/15 text-white text-[13px] font-medium transition-colors whitespace-nowrap backdrop-blur-sm"
+                className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 rounded-xl bg-black/55 hover:bg-black/75 border border-white/15 text-white text-[13px] font-medium transition-colors whitespace-nowrap backdrop-blur-sm"
               >
                 <Upload className="w-3.5 h-3.5" />
                 Upload Video
@@ -254,21 +254,21 @@ export function DashboardView() {
       </section>
       )}
 
-      {/* Full-Width 4-Column KPI Strip */}
+      {/* Responsive 2×2 Mobile / 4-Column Desktop KPI Cards */}
       {w.showKpis && (
-      <section className="rounded-xl glass-card grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[var(--app-border)]">
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {kpis.map(({ label, value, sub, to }) => (
           <Link
             key={label}
             to={to}
-            className="p-5 flex flex-col justify-between gap-2 hover:bg-[var(--app-elevated)]/60 transition-colors group"
+            className="rounded-2xl glass-card p-4 sm:p-5 flex flex-col justify-between gap-1.5 hover:bg-[var(--app-elevated)]/60 transition-colors group min-w-0"
           >
-            <div className="flex items-center justify-between text-[12.5px] text-[var(--app-text-muted)]">
-              <span>{label}</span>
-              <ArrowUpRight className="w-3.5 h-3.5 text-[var(--app-text-subtle)] group-hover:text-accent transition-colors" />
+            <div className="flex items-center justify-between gap-1 text-[11.5px] sm:text-[12.5px] text-[var(--app-text-muted)]">
+              <span className="truncate">{label}</span>
+              <ArrowUpRight className="w-3.5 h-3.5 shrink-0 text-[var(--app-text-subtle)] group-hover:text-accent transition-colors" />
             </div>
-            <div className="num-tab text-3xl font-bold text-[var(--app-text)] tracking-tight">{value}</div>
-            <div className="text-[12px] text-[var(--app-text-subtle)]">{sub}</div>
+            <div className="num-tab text-2xl sm:text-3xl font-bold text-[var(--app-text)] tracking-tight">{value}</div>
+            <div className="text-[11px] sm:text-[12px] text-[var(--app-text-subtle)] truncate">{sub}</div>
           </Link>
         ))}
       </section>
@@ -290,42 +290,44 @@ export function DashboardView() {
             </div>
             <Link
               to="/candidates"
-              className="text-[12.5px] text-orange-400 hover:text-orange-300 whitespace-nowrap"
+              className="text-[12.5px] text-accent hover:opacity-80 whitespace-nowrap shrink-0"
             >
               Inspect clips
             </Link>
           </div>
 
-          <div className="h-[220px] w-full">
+          <div className="h-[210px] sm:h-[220px] w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={pipelineChartData} margin={{ top: 8, right: 8, left: -24, bottom: 0 }}>
+              <BarChart data={pipelineChartData} margin={{ top: 8, right: 4, left: -26, bottom: 0 }}>
                 <XAxis
                   dataKey="stage"
                   axisLine={false}
                   tickLine={false}
-                  tick={{ fill: '#a1a1aa', fontSize: 12 }}
+                  tick={{ fill: 'var(--app-text-muted)', fontSize: 11 }}
                 />
                 <YAxis
                   allowDecimals={false}
                   axisLine={false}
                   tickLine={false}
-                  tick={{ fill: '#71717a', fontSize: 11 }}
+                  tick={{ fill: 'var(--app-text-subtle)', fontSize: 11 }}
                 />
                 <Tooltip
-                  cursor={{ fill: 'rgba(255,255,255,0.03)' }}
+                  cursor={{ fill: 'var(--app-elevated)', opacity: 0.45 }}
                   contentStyle={{
-                    backgroundColor: '#18181b',
-                    border: '1px solid rgba(255,255,255,0.1)',
-                    borderRadius: '8px',
-                    color: '#f4f4f5',
+                    backgroundColor: 'var(--app-surface)',
+                    border: '1px solid var(--app-border)',
+                    borderRadius: '12px',
+                    color: 'var(--app-text)',
                     fontSize: '12px',
+                    boxShadow: '0 8px 24px -10px rgba(0,0,0,0.25)',
                   }}
                 />
-                <Bar dataKey="count" radius={[5, 5, 0, 0]} maxBarSize={52}>
+                <Bar dataKey="count" radius={[6, 6, 0, 0]} maxBarSize={48}>
                   {pipelineChartData.map((entry) => (
                     <Cell
                       key={entry.stage}
-                      fill={entry.accent ? '#f97316' : '#3f3f46'}
+                      fill={entry.accent ? 'var(--app-accent)' : 'var(--app-text-subtle)'}
+                      fillOpacity={entry.accent ? 1 : 0.4}
                     />
                   ))}
                 </Bar>

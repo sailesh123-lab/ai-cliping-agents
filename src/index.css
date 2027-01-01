@@ -127,23 +127,62 @@ html,
 body,
 #root {
   min-height: 100%;
+  overflow-x: clip;
   background-color: var(--app-canvas);
   color: var(--app-text);
   font-family: var(--app-font-family, var(--font-sans));
   font-size: var(--app-font-scale);
+  -webkit-tap-highlight-color: transparent;
   transition: background-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
     color 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+button,
+a,
+[role="button"] {
+  touch-action: manipulation;
 }
 
 /* Single-elevation studio surface — adapts cleanly in Light and Dark mode */
 .glass-card {
   background: var(--app-surface);
   border: 1px solid var(--app-border);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -16px rgba(15, 23, 42, 0.08);
+}
+
+.dark .glass-card {
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 12px 32px -20px rgba(0, 0, 0, 0.65);
 }
 
 .glass-panel {
   background: var(--app-sidebar);
   border: 1px solid var(--app-border);
+}
+
+/* Frosted mobile bottom bar */
+.mobile-bottom-nav {
+  background: color-mix(in srgb, var(--app-sidebar) 88%, transparent);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  border-top: 1px solid var(--app-border);
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.pb-safe {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+
+.pt-safe {
+  padding-top: max(0px, env(safe-area-inset-top));
+}
+
+/* Hide horizontal scrollbar on sleek mobile swipe strips */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 /* Accent Utility Classes */

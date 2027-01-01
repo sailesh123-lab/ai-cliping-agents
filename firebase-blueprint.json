@@ -1,0 +1,204 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile document stored per authenticated Firebase user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Display name shown inside the studio workspace."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 180,
+          "description": "Private account email address (owner-only access)."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional avatar URL."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Per-user workspace customization preferences synced across sessions and devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["dark", "light"],
+          "description": "Color mode."
+        },
+        "themeId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40,
+          "pattern": "^[a-z0-9\\-]+$",
+          "description": "Selected theme identifier from the 20-theme catalog."
+        },
+        "accentColor": {
+          "type": "string",
+          "enum": ["orange", "cobalt", "emerald", "rose"],
+          "description": "Quick accent preset."
+        },
+        "customAccentHex": {
+          "type": "string",
+          "maxLength": 7,
+          "pattern": "^(|#[0-9a-fA-F]{6})$",
+          "description": "Optional custom accent hex color."
+        },
+        "customBgHex": {
+          "type": "string",
+          "maxLength": 7,
+          "pattern": "^(|#[0-9a-fA-F]{6})$",
+          "description": "Optional custom background hex color."
+        },
+        "fontSize": {
+          "type": "string",
+          "enum": ["small", "medium", "large"],
+          "description": "Interface font scale."
+        },
+        "fontFamily": {
+          "type": "string",
+          "enum": ["jakarta", "manrope", "system", "mono"],
+          "description": "Interface font family."
+        },
+        "density": {
+          "type": "string",
+          "enum": ["comfortable", "compact"],
+          "description": "Layout spacing density."
+        },
+        "sidebarMode": {
+          "type": "string",
+          "enum": ["expanded", "compact"],
+          "description": "Sidebar width mode."
+        },
+        "sidebarPosition": {
+          "type": "string",
+          "enum": ["left", "right"],
+          "description": "Desktop sidebar position."
+        },
+        "animationsEnabled": {
+          "type": "boolean",
+          "description": "Whether UI transitions are enabled."
+        },
+        "language": {
+          "type": "string",
+          "enum": ["english", "hinglish", "hindi"],
+          "description": "Preferred studio UI language."
+        },
+        "defaultAspectRatio": {
+          "type": "string",
+          "enum": ["9:16", "16:9", "1:1"],
+          "description": "Default export aspect ratio."
+        },
+        "defaultCaptionStyle": {
+          "type": "string",
+          "enum": ["clean", "bold", "gaming", "minimal", "highlighted"],
+          "description": "Default caption preset."
+        },
+        "defaultExportQuality": {
+          "type": "string",
+          "enum": ["720p", "1080p"],
+          "description": "Default video render quality."
+        },
+        "notificationsEnabled": {
+          "type": "boolean",
+          "description": "Whether export notifications are enabled."
+        },
+        "widgets": {
+          "type": "object",
+          "description": "Dashboard widget visibility toggles."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "theme",
+        "themeId",
+        "accentColor",
+        "fontSize",
+        "fontFamily",
+        "density",
+        "sidebarMode",
+        "sidebarPosition",
+        "animationsEnabled",
+        "language",
+        "defaultAspectRatio",
+        "defaultCaptionStyle",
+        "defaultExportQuality",
+        "notificationsEnabled",
+        "widgets",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Server-managed marker document indicating an administrator UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Administrator UID."
+        }
+      },
+      "required": ["uid"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile owned strictly by userId."
+    },
+    "/users/{userId}/preferences/{prefId}": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "Isolated per-user UI theme and workspace preferences owned strictly by userId."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Server-managed admin membership markers (client writes forbidden)."
+    }
+  }
+}

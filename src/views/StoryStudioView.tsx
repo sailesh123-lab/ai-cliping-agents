@@ -802,7 +802,7 @@ export function StoryStudioView() {
               className="w-full rounded-xl bg-[#0B0D13] border border-white/[0.1] px-3 py-2 text-[13px] text-white"
             >
               {imageModels.length === 0 ? (
-                <option value="auto_best_free">Auto Best Free (Real Photo / FLUX Cascade)</option>
+                <option value="auto_best_free">Auto Best Free (FLUX.1-Krea-dev Cascade)</option>
               ) : (
                 imageModels.map((m) => (
                   <option key={m.id} value={m.id}>
@@ -1003,7 +1003,7 @@ export function StoryStudioView() {
                       className="flex-1 min-w-[230px] rounded-lg bg-[#121622] border border-white/[0.1] px-3 py-2 text-[12.5px] text-white"
                     >
                       {imageModels.length === 0 ? (
-                        <option value="auto_best_free">Auto Best AI Art (Smart Cascade — Recommended)</option>
+                        <option value="auto_best_free">Auto Best AI Art (FLUX.1-Krea-dev Cascade — Recommended)</option>
                       ) : (
                         imageModels.map((m) => (
                           <option key={m.id} value={m.id}>

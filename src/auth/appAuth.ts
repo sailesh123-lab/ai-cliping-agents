@@ -45,6 +45,13 @@ export function formatAuthError(err: unknown): string {
       return 'Too many attempts. Please wait a minute and try again.';
     case 'auth/operation-not-allowed':
       return 'This sign-in method is not enabled yet in Firebase Authentication console.';
+    case 'auth/operation-not-supported-in-this-environment':
+    case 'auth/web-storage-unsupported':
+      return 'This mobile browser view blocked Google popups. Open the app in Chrome/Safari or sign in with Email & Password below.';
+    case 'auth/network-request-failed':
+      return 'Network error during sign-in. Check your connection and try again.';
+    case 'auth/internal-error':
+      return 'Google sign-in could not complete. Please retry or use Email & Password.';
     case 'auth/unauthorized-domain': {
       const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
       return `Add "${host}" to Authorized Domains in Firebase Console (Project: ${firebaseConfig.projectId} → Authentication → Settings → Authorized domains).`;

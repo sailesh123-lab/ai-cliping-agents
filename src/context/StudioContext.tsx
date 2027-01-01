@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
+import { formatAuthError } from '../auth/appAuth';
 import {
   clearYouTubeAccessToken,
   getYouTubeAccessToken,
@@ -412,10 +413,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         toast('Signed in with Google for YouTube uploads.', 'success');
       }
     } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Google sign-in was cancelled or blocked. Please allow pop-ups and try again.';
+      const msg = formatAuthError(err);
       setYoutubeAuthError(msg);
       toast(msg, 'error');
     } finally {

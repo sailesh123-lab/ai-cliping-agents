@@ -351,12 +351,12 @@ export function LandingView() {
               grow your audience with intelligent AI.
             </p>
 
-            <div className="flex flex-wrap items-center gap-3 pt-2">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 pt-2">
               <button
                 type="button"
                 disabled={googleBusy}
                 onClick={() => (user ? navigate('/dashboard') : void handleGoogleStart())}
-                className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl btn-accent text-sm font-semibold whitespace-nowrap shrink-0 disabled:opacity-60"
+                className="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 py-3 rounded-xl btn-accent text-sm font-semibold whitespace-nowrap shrink-0 disabled:opacity-60"
               >
                 {googleBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
                 {user ? 'Go to Dashboard' : 'Start Creating Free'}
@@ -365,7 +365,7 @@ export function LandingView() {
               <button
                 type="button"
                 onClick={() => setDemoOpen(true)}
-                className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl border border-[var(--app-border)] hover:bg-[var(--app-elevated)] text-sm font-medium text-[var(--app-text)] whitespace-nowrap shrink-0 transition-colors"
+                className="inline-flex items-center justify-center gap-2 min-h-[48px] px-5 py-3 rounded-xl border border-[var(--app-border)] hover:bg-[var(--app-elevated)] text-sm font-medium text-[var(--app-text)] whitespace-nowrap shrink-0 transition-colors"
               >
                 <Play className="w-4 h-4 text-accent" />
                 Watch Demo
@@ -424,19 +424,19 @@ export function LandingView() {
         </section>
 
         {/* Full-Width Key Capabilities Metrics Strip */}
-        <section className="rounded-2xl glass-card grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-[var(--app-border)]">
+        <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           {[
             { value: '31', label: 'Built-in free voices', note: 'Kokoro-82M & Neural' },
-            { value: '25', label: 'AI image models', note: 'FLUX-Realism default' },
+            { value: '25', label: 'AI image models', note: 'FLUX.1-Krea-dev cascade' },
             { value: '9:16', label: 'Vertical & landscape', note: 'Shorts, Reels & YouTube' },
             { value: '20', label: 'Custom studio themes', note: 'Saved per user account' },
           ].map((stat) => (
-            <div key={stat.label} className="p-5 sm:p-6 space-y-1">
+            <div key={stat.label} className="rounded-2xl glass-card p-4 sm:p-6 space-y-1">
               <div className="num-tab text-2xl sm:text-3xl font-bold text-[var(--app-text)]">
                 {stat.value}
               </div>
-              <div className="text-sm font-medium text-[var(--app-text)]">{stat.label}</div>
-              <div className="text-xs text-[var(--app-text-subtle)]">{stat.note}</div>
+              <div className="text-[13px] sm:text-sm font-medium text-[var(--app-text)]">{stat.label}</div>
+              <div className="text-[11.5px] sm:text-xs text-[var(--app-text-subtle)]">{stat.note}</div>
             </div>
           ))}
         </section>

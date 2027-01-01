@@ -9,6 +9,12 @@ import {
   type DashboardWidgetPrefs,
   type UserPreferences,
 } from '../types';
+import { testFirestoreConnection } from '../firebase/firestore';
+import {
+  ensureFirestoreUserProfile,
+  loadFirestoreUserPreferences,
+  saveFirestoreUserPreferences,
+} from '../firebase/userSync';
 import { useAuth } from './AuthContext';
 
 function sanitizeUserKey(uid: string | undefined): string {
@@ -106,6 +112,15 @@ function applyPreferencesToDom(prefs: UserPreferences) {
   root.setAttribute('data-font-size', prefs.fontSize);
   root.setAttribute('data-density', prefs.density);
   root.setAttribute('data-animations', prefs.animationsEnabled ? 'on' : 'off');
+
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) {
+    const activeBg =
+      prefs.customBgHex && /^#[0-9a-fA-F]{6}$/.test(prefs.customBgHex)
+        ? prefs.customBgHex
+        : theme.vars.canvas;
+    metaTheme.setAttribute('content', activeBg);
+  }
 }
 
 interface PreferencesContextValue {
@@ -138,6 +153,11 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
     applyPreferencesToDom(preferences);
   }, [preferences]);
 
+  // Verify Firestore connectivity once on startup
+  useEffect(() => {
+    void testFirestoreConnection();
+  }, []);
+
   // Restore isolated per-user preferences when active user changes
   useEffect(() => {
     let cancelled = false;
@@ -154,6 +174,22 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
     }
 
     if (userKey !== 'guest') {
+      if (user?.provider === 'firebase' && user.emailVerified) {
+        void ensureFirestoreUserProfile(user)
+          .then(() => loadFirestoreUserPreferences(user))
+          .then((cloudPrefs) => {
+            if (cancelled || !cloudPrefs) return;
+            const merged = mergeWithDefaults(cloudPrefs);
+            setPreferences(merged);
+            try {
+              localStorage.setItem(storageKeyFor(userKey), JSON.stringify(merged));
+            } catch {
+              // Ignore
+            }
+          })
+          .catch(() => {});
+      }
+
       void fetch(`/api/user/preferences?userId=${encodeURIComponent(userKey)}`)
         .then((r) => (r.ok ? r.json() : null))
         .then((data: { preferences?: Partial<UserPreferences> } | null) => {
@@ -172,7 +208,7 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
     return () => {
       cancelled = true;
     };
-  }, [userKey]);
+  }, [user, userKey]);
 
   const updatePreferences = useCallback(
     async (patch: Partial<Omit<UserPreferences, 'widgets'>> & { widgets?: Partial<DashboardWidgetPrefs> }) => {
@@ -195,11 +231,16 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
       if (userKey !== 'guest') {
         setPrefsSyncing(true);
         try {
-          await fetch('/api/user/preferences', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ userId: userKey, preferences: patch }),
-          });
+          await Promise.allSettled([
+            fetch('/api/user/preferences', {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ userId: userKey, preferences: patch }),
+            }),
+            user?.provider === 'firebase' && user.emailVerified
+              ? saveFirestoreUserPreferences(user, next)
+              : Promise.resolve(),
+          ]);
         } catch {
           // Non-fatal: local preference stays applied
         } finally {
@@ -207,7 +248,7 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
         }
       }
     },
-    [preferences, userKey]
+    [preferences, user, userKey]
   );
 
   const resetPreferences = useCallback(async () => {

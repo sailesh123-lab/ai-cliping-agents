@@ -127,8 +127,8 @@ export function AuthView({ initialMode = 'signin' }: { initialMode?: AuthMode })
 
   return (
     <div className="min-h-screen flex flex-col bg-[var(--app-canvas)] text-[var(--app-text)]">
-      <header className="h-16 px-6 flex items-center justify-between border-b border-[var(--app-border)]">
-        <Link to="/" className="flex items-center gap-2.5 text-[var(--app-text)] font-[var(--font-display)] font-bold text-lg whitespace-nowrap shrink-0">
+      <header className="h-14 sm:h-16 px-4 sm:px-6 flex items-center justify-between border-b border-[var(--app-border)] pt-safe">
+        <Link to="/" className="flex items-center gap-2 text-[var(--app-text)] font-[var(--font-display)] font-bold text-base sm:text-lg whitespace-nowrap shrink-0">
           <Scissors className="w-5 h-5 text-accent" strokeWidth={2.5} />
           AI Clip Studio
         </Link>
@@ -137,14 +137,15 @@ export function AuthView({ initialMode = 'signin' }: { initialMode?: AuthMode })
           className="inline-flex items-center gap-1.5 text-sm text-[var(--app-text-muted)] hover:text-[var(--app-text)] transition-colors whitespace-nowrap shrink-0"
         >
           <ArrowLeft className="w-4 h-4" />
-          Back to Home
+          <span className="hidden sm:inline">Back to Home</span>
+          <span className="sm:hidden">Home</span>
         </Link>
       </header>
 
-      <main className="flex-1 flex items-center justify-center p-6">
-        <div className="w-full max-w-md glass-card rounded-2xl p-6 sm:p-8 space-y-6">
+      <main className="flex-1 flex items-center justify-center p-4 sm:p-6 pb-safe">
+        <div className="w-full max-w-md glass-card rounded-2xl p-5 sm:p-8 space-y-5 sm:space-y-6">
           <div className="space-y-1.5">
-            <h1 className="font-[var(--font-display)] text-2xl font-bold tracking-tight text-[var(--app-text)]">
+            <h1 className="font-[var(--font-display)] text-xl sm:text-2xl font-bold tracking-tight text-[var(--app-text)]">
               {mode === 'signup'
                 ? 'Create your account'
                 : mode === 'forgot'
@@ -166,7 +167,7 @@ export function AuthView({ initialMode = 'signin' }: { initialMode?: AuthMode })
                 type="button"
                 disabled={busy !== 'none'}
                 onClick={() => void handleGoogle()}
-                className="w-full py-2.5 px-4 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] hover:bg-[var(--app-elevated)] text-[var(--app-text)] text-sm font-medium flex items-center justify-center gap-2.5 transition-colors disabled:opacity-60"
+                className="w-full min-h-[48px] py-2.5 px-4 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] hover:bg-[var(--app-elevated)] text-[var(--app-text)] text-sm font-medium flex items-center justify-center gap-2.5 transition-colors disabled:opacity-60"
               >
                 {busy === 'google' ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -194,7 +195,7 @@ export function AuthView({ initialMode = 'signin' }: { initialMode?: AuthMode })
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Your name"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--app-canvas)] border border-[var(--app-border)] text-sm text-[var(--app-text)] focus:outline-none focus:border-[var(--app-accent)]"
+                  className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl bg-[var(--app-canvas)] border border-[var(--app-border)] text-[16px] sm:text-sm text-[var(--app-text)] focus:outline-none focus:border-[var(--app-accent)]"
                 />
               </label>
             )}
@@ -208,7 +209,7 @@ export function AuthView({ initialMode = 'signin' }: { initialMode?: AuthMode })
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--app-canvas)] border border-[var(--app-border)] text-sm text-[var(--app-text)] focus:outline-none focus:border-[var(--app-accent)]"
+                className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl bg-[var(--app-canvas)] border border-[var(--app-border)] text-[16px] sm:text-sm text-[var(--app-text)] focus:outline-none focus:border-[var(--app-accent)]"
               />
             </label>
 
@@ -238,13 +239,13 @@ export function AuthView({ initialMode = 'signin' }: { initialMode?: AuthMode })
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder={mode === 'signup' ? 'At least 6 characters' : 'Enter password'}
-                    className="w-full pl-3.5 pr-10 py-2.5 rounded-xl bg-[var(--app-canvas)] border border-[var(--app-border)] text-sm text-[var(--app-text)] focus:outline-none focus:border-[var(--app-accent)]"
+                    className="w-full min-h-[46px] pl-3.5 pr-11 py-2.5 rounded-xl bg-[var(--app-canvas)] border border-[var(--app-border)] text-[16px] sm:text-sm text-[var(--app-text)] focus:outline-none focus:border-[var(--app-accent)]"
                   />
                   <button
                     type="button"
                     aria-label={showPassword ? 'Hide password' : 'Show password'}
                     onClick={() => setShowPassword((v) => !v)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--app-text-subtle)] hover:text-[var(--app-text)]"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-[var(--app-text-subtle)] hover:text-[var(--app-text)]"
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>

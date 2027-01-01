@@ -2646,6 +2646,55 @@ app.use(
   }
 );
 
+// Dynamic SEO endpoints matching the active domain (Render, custom domain, or preview host)
+function resolveSiteOrigin(req: express.Request): string {
+  const configured = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  if (configured && /^https?:\/\//i.test(configured)) {
+    return configured;
+  }
+  const proto = (req.headers['x-forwarded-proto'] as string)?.split(',')[0]?.trim() || req.protocol || 'https';
+  const host = (req.headers['x-forwarded-host'] as string)?.split(',')[0]?.trim() || req.get('host') || 'ai-cliping-agents.onrender.com';
+  return `${proto}://${host}`;
+}
+
+app.get('/robots.txt', (req, res) => {
+  const origin = resolveSiteOrigin(req);
+  res.type('text/plain; charset=utf-8').send(
+    `User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: ${origin}/sitemap.xml\n`
+  );
+});
+
+app.get('/sitemap.xml', (req, res) => {
+  const origin = resolveSiteOrigin(req).replace(/[<>&"']/g, '');
+  const routes = [
+    { path: '/', freq: 'weekly', priority: '1.0' },
+    { path: '/landing', freq: 'weekly', priority: '0.9' },
+    { path: '/hook-timeline', freq: 'weekly', priority: '0.8' },
+    { path: '/stories', freq: 'weekly', priority: '0.8' },
+    { path: '/themes', freq: 'monthly', priority: '0.7' },
+    { path: '/login', freq: 'monthly', priority: '0.6' },
+    { path: '/signup', freq: 'monthly', priority: '0.6' },
+  ];
+  const xml =
+    `<?xml version="1.0" encoding="UTF-8"?>\n` +
+    `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+    routes
+      .map(
+        (r) =>
+          `  <url>\n    <loc>${origin}${r.path}</loc>\n    <changefreq>${r.freq}</changefreq>\n    <priority>${r.priority}</priority>\n  </url>`
+      )
+      .join('\n') +
+    `\n</urlset>\n`;
+  res.type('application/xml; charset=utf-8').send(xml);
+});
+
+app.get('/google55e2f6a155a6fe0c.html', (_req, res) => {
+  res
+    .status(200)
+    .type('text/html; charset=utf-8')
+    .send('google-site-verification: google55e2f6a155a6fe0c.html');
+});
+
 // -------------------------
 // Vite Dev Middleware / Static Production Serving
 // -------------------------

@@ -122,7 +122,7 @@ export function ThemesView() {
 
       {/* Search + Category Filter Bar */}
       <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex overflow-x-auto no-scrollbar sm:flex-wrap items-center gap-1.5 pb-0.5 -mx-1 px-1">
           {CATEGORY_TABS.map((tab) => {
             const active = category === tab.id;
             return (
@@ -130,7 +130,7 @@ export function ThemesView() {
                 key={tab.id}
                 type="button"
                 onClick={() => setCategory(tab.id)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap border ${
+                className={`min-h-[38px] px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 border ${
                   active
                     ? 'btn-accent border-transparent'
                     : 'bg-[var(--app-surface)] border-[var(--app-border)] text-[var(--app-text-muted)] hover:text-[var(--app-text)] hover:bg-[var(--app-elevated)]'
@@ -150,13 +150,13 @@ export function ThemesView() {
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search themes..."
             aria-label="Search themes"
-            className="w-full pl-9 pr-3.5 py-2 rounded-xl bg-[var(--app-surface)] border border-[var(--app-border)] text-sm text-[var(--app-text)] placeholder:text-[var(--app-text-subtle)] focus:outline-none focus:border-[var(--app-accent)]"
+            className="w-full min-h-[42px] pl-9 pr-3.5 py-2 rounded-xl bg-[var(--app-surface)] border border-[var(--app-border)] text-[15px] sm:text-sm text-[var(--app-text)] placeholder:text-[var(--app-text-subtle)] focus:outline-none focus:border-[var(--app-accent)]"
           />
         </label>
       </section>
 
-      {/* 20-Theme Gallery Grid */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* 20-Theme Gallery Grid (2 columns on mobile!) */}
+      <section className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
         {filteredThemes.map((t) => {
           const isSelected = preferences.themeId === t.id;
           return (
@@ -172,7 +172,7 @@ export function ThemesView() {
             >
               {/* Live Mini UI Preview */}
               <div
-                className="h-28 p-2.5 flex gap-2 border-b"
+                className="h-20 sm:h-28 p-2 sm:p-2.5 flex gap-1.5 sm:gap-2 border-b"
                 style={{
                   backgroundColor: t.vars.canvas,
                   borderColor: t.vars.border,
@@ -180,7 +180,7 @@ export function ThemesView() {
               >
                 {/* Mini sidebar */}
                 <div
-                  className="w-10 rounded-lg p-1.5 flex flex-col gap-1.5 shrink-0"
+                  className="hidden sm:flex w-10 rounded-lg p-1.5 flex-col gap-1.5 shrink-0"
                   style={{
                     backgroundColor: t.vars.sidebar,
                     border: `1px solid ${t.vars.border}`,
