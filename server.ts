@@ -22,6 +22,7 @@ import cookieParser from 'cookie-parser';
 import { appAuthRouter } from './server/routes/appAuthRoutes.ts';
 import { hookTimelineRouter } from './server/routes/hookTimelineRoutes.ts';
 import { channelAgentRouter } from './server/routes/channelAgentRoutes.ts';
+import { smartClipRouter } from './server/routes/smartClipRoutes.ts';
 import { analyticsRouter } from './server/routes/analyticsRoutes.ts';
 import { buildRobotsTxt, buildSitemapXml, injectSeoIntoHtml } from './server/seo/injectSeo.ts';
 import { pipelineRouter } from './server/routes/pipelineRoutes.ts';
@@ -2625,6 +2626,7 @@ app.get('/api/stories/kling-status/:taskId', async (req, res) => {
 app.use('/api', pipelineRouter);
 app.use('/api', hookTimelineRouter);
 app.use('/api/channel-agent', channelAgentRouter);
+app.use('/api/smart-clip', smartClipRouter);
 app.use('/api/analytics', analyticsRouter);
 app.use('/api/auth', appAuthRouter);
 app.use('/api/user', userPrefsRouter);

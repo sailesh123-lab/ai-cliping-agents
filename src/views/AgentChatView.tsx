@@ -14,9 +14,11 @@ import {
   ShieldAlert,
   StopCircle,
   Upload,
+  Wand2,
   Youtube,
 } from 'lucide-react';
 import { ChannelAnalysisPanel } from '../components/ChannelAnalysisPanel';
+import { VizardQuickClipper } from '../components/VizardQuickClipper';
 import { useStudio } from '../context/StudioContext';
 import type { AgentTaskStep, LanguageOption } from '../types';
 import { formatTime, scoreTone } from '../utils/media';
@@ -46,7 +48,7 @@ export function AgentChatView() {
     cancelAgentRun,
     toast,
   } = useStudio();
-  const [activeTab, setActiveTab] = useState<'channel' | 'chat'>('channel');
+  const [activeTab, setActiveTab] = useState<'quick' | 'channel' | 'chat'>('quick');
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -106,7 +108,24 @@ export function AgentChatView() {
   return (
     <div className="space-y-5">
       {/* Mode Switcher */}
-      <div className="flex flex-wrap items-center gap-2 p-1.5 rounded-2xl glass-card w-full sm:w-fit">
+      <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl glass-card w-full sm:w-fit">
+        <button
+          type="button"
+          onClick={() => setActiveTab('quick')}
+          className={`min-h-[42px] px-4 rounded-xl text-[13px] font-medium flex items-center gap-2 transition-colors cursor-pointer flex-1 sm:flex-initial justify-center ${
+            activeTab === 'quick'
+              ? 'shadow-sm'
+              : 'text-[var(--app-text-muted)] hover:text-[var(--app-text)]'
+          }`}
+          style={
+            activeTab === 'quick'
+              ? { background: 'var(--app-accent)', color: 'var(--app-accent-fg)' }
+              : undefined
+          }
+        >
+          <Wand2 className="w-4 h-4 shrink-0" />
+          <span>Quick Clip Studio</span>
+        </button>
         <button
           type="button"
           onClick={() => setActiveTab('channel')}
@@ -122,7 +141,7 @@ export function AgentChatView() {
           }
         >
           <Youtube className="w-4 h-4 shrink-0" />
-          <span>Channel &amp; Video Analyzer</span>
+          <span>Channel Analyzer</span>
         </button>
         <button
           type="button"
@@ -139,11 +158,13 @@ export function AgentChatView() {
           }
         >
           <Bot className="w-4 h-4 shrink-0" />
-          <span>Master Orchestrator Chat</span>
+          <span>Orchestrator Chat</span>
         </button>
       </div>
 
-      {activeTab === 'channel' ? (
+      {activeTab === 'quick' ? (
+        <VizardQuickClipper />
+      ) : activeTab === 'channel' ? (
         <ChannelAnalysisPanel />
       ) : (
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">

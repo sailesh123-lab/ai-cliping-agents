@@ -4,8 +4,8 @@ import { z } from 'zod';
 import { ENV, STORAGE_DIR, UPLOADS_DIR } from '../config/env.ts';
 import { getStore, newId, saveStore } from '../config/store.ts';
 import { extractAudioSegmentMp3, parseSrtContent, probeVideoFile, renderClipWithFfmpeg } from './ffmpeg.ts';
-import { runGeminiInteraction } from './geminiRunner.ts';
 import { getGroqConfig } from './groq.ts';
+import { buildOpenSourceProviders } from './openSourceLlm.ts';
 import { extractYouTubeVideoId, inspectYouTubeUrlMetadata, isValidYouTubeUrl } from './youtube.ts';
 import { recordFunnelEvent } from './analyticsStore.ts';
 import type { ClipCandidate, ExportedClip, SubtitleStylePreset, TranscriptSegment } from '../../src/types.ts';
@@ -293,12 +293,38 @@ function parseJsonObjectFromLlm(raw: string): Record<string, unknown> {
     .replace(/```json/gi, '')
     .replace(/```/g, '')
     .trim();
-  const first = cleaned.indexOf('{');
-  const last = cleaned.lastIndexOf('}');
-  if (first === -1 || last <= first) {
-    throw new Error('AI response did not return valid JSON.');
+
+  // Support bare JSON arrays returned by some open-source models
+  const tryParse = (candidate: string): Record<string, unknown> | null => {
+    const repaired = candidate.replace(/,\s*([}\]])/g, '$1');
+    try {
+      const val = JSON.parse(repaired) as unknown;
+      if (Array.isArray(val)) return { moments: val };
+      if (val && typeof val === 'object') return val as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+    return null;
+  };
+
+  const direct = tryParse(cleaned);
+  if (direct) return direct;
+
+  const firstObj = cleaned.indexOf('{');
+  const lastObj = cleaned.lastIndexOf('}');
+  if (firstObj !== -1 && lastObj > firstObj) {
+    const parsedObj = tryParse(cleaned.slice(firstObj, lastObj + 1));
+    if (parsedObj) return parsedObj;
   }
-  return JSON.parse(cleaned.slice(first, last + 1)) as Record<string, unknown>;
+
+  const firstArr = cleaned.indexOf('[');
+  const lastArr = cleaned.lastIndexOf(']');
+  if (firstArr !== -1 && lastArr > firstArr) {
+    const parsedArr = tryParse(cleaned.slice(firstArr, lastArr + 1));
+    if (parsedArr) return parsedArr;
+  }
+
+  throw new Error('AI response did not return valid JSON.');
 }
 
 async function callAiForViralMoments(params: {
@@ -391,87 +417,14 @@ async function callAiForViralMoments(params: {
     .filter(Boolean)
     .join('\n');
 
-  const providers: Array<{
-    label: string;
-    available: boolean;
-    run: () => Promise<{ text: string; modelUsed: string }>;
-  }> = [
-    {
-      label: 'Gemini',
-      available: Boolean(process.env.GEMINI_API_KEY?.trim()),
-      run: async () => {
-        const res = await runGeminiInteraction({
-          system_instruction: systemPrompt,
-          input: userPrompt,
-          tools:
-            job.transcriptSource === 'chapters_and_metadata' && isValidYouTubeUrl(job.videoUrl)
-              ? [{ type: 'google_search' }]
-              : undefined,
-          timeoutMs: 25000,
-        });
-        return { text: res.interaction.output_text || '', modelUsed: res.modelUsed };
-      },
-    },
-    {
-      label: 'Groq',
-      available: Boolean(getGroqConfig().apiKey),
-      run: async () => {
-        const cfg = getGroqConfig();
-        const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${cfg.apiKey}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            model: cfg.model,
-            temperature: 0.35,
-            response_format: { type: 'json_object' },
-            messages: [
-              { role: 'system', content: systemPrompt },
-              { role: 'user', content: userPrompt },
-            ],
-          }),
-          signal: AbortSignal.timeout(25000),
-        });
-        if (!r.ok) throw new Error(`Groq HTTP ${r.status}`);
-        const d = (await r.json()) as { choices?: Array<{ message?: { content?: string } }> };
-        return { text: d.choices?.[0]?.message?.content || '', modelUsed: cfg.model };
-      },
-    },
-    {
-      label: 'Free Open-Source LLM',
-      available: true,
-      run: async () => {
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (process.env.POLLINATIONS_API_KEY?.trim()) {
-          headers.Authorization = `Bearer ${process.env.POLLINATIONS_API_KEY.trim()}`;
-        }
-        const r = await fetch('https://text.pollinations.ai/openai', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            model: 'openai-fast',
-            temperature: 0.35,
-            messages: [
-              { role: 'system', content: systemPrompt },
-              { role: 'user', content: userPrompt },
-            ],
-          }),
-          signal: AbortSignal.timeout(24000),
-        });
-        if (!r.ok) throw new Error(`Free LLM HTTP ${r.status}`);
-        const d = (await r.json()) as {
-          model?: string;
-          choices?: Array<{ message?: { content?: string } }>;
-        };
-        return {
-          text: d.choices?.[0]?.message?.content || '',
-          modelUsed: (d.model || 'openai-fast').split('/').pop() || 'openai-fast',
-        };
-      },
-    },
-  ];
+  const providers = buildOpenSourceProviders({
+    systemPrompt,
+    userPrompt,
+    temperature: 0.35,
+    maxTokens: 2048,
+    jsonMode: true,
+    timeoutMs: 26000,
+  });
 
   const normalizeMoments = (rawList: unknown[]): ChannelViralMoment[] => {
     const out: ChannelViralMoment[] = [];
@@ -548,14 +501,25 @@ async function callAiForViralMoments(params: {
     return out.sort((a, b) => b.viralScore - a.viralScore);
   };
 
+  const providerErrors: string[] = [];
+
   for (const provider of providers) {
     if (!provider.available) continue;
     try {
       const res = await provider.run();
-      if (!res.text.trim()) continue;
+      if (!res.text.trim()) {
+        providerErrors.push(`${provider.label}: empty response`);
+        continue;
+      }
       const parsed = parseJsonObjectFromLlm(res.text);
-      const list = Array.isArray(parsed.moments) ? parsed.moments : [];
-      const moments = normalizeMoments(list);
+      const rawArray = Array.isArray(parsed.moments)
+        ? parsed.moments
+        : Array.isArray(parsed.clips)
+        ? parsed.clips
+        : Array.isArray(parsed.results)
+        ? parsed.results
+        : [];
+      const moments = normalizeMoments(rawArray);
       if (moments.length > 0) {
         return {
           modelUsed: res.modelUsed,
@@ -563,13 +527,18 @@ async function callAiForViralMoments(params: {
           sourceLabel: `${provider.label} (${res.modelUsed})`,
         };
       }
-    } catch {
-      // Try next provider honestly
+      providerErrors.push(`${provider.label}: returned 0 usable moments`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const shortMsg = msg.replace(/\s+/g, ' ').slice(0, 120);
+      providerErrors.push(`${provider.label}: ${shortMsg}`);
+      console.warn(`[channelAnalysisJobs] ${provider.label} failed: ${shortMsg}`);
     }
   }
 
+  const detail = providerErrors.length ? ` (${providerErrors.slice(0, 3).join('; ')})` : '';
   throw new Error(
-    'All configured AI analysis providers failed or timed out. Retry in a moment or configure GEMINI_API_KEY / GROQ_API_KEY on the server.'
+    `Open-source AI providers are temporarily unavailable or rate-limited${detail}. Tap Retry in ~30–45 seconds, or set LOCAL_LLM_BASE_URL / GROQ_API_KEY / MISTRAL_API_KEY / HF_TOKEN on the server.`
   );
 }
 

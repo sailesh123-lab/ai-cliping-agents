@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ENV } from '../config/env.ts';
-import { runGeminiInteraction } from './geminiRunner.ts';
+import { buildOpenSourceProviders } from './openSourceLlm.ts';
 import { extractYouTubeVideoId, isValidYouTubeUrl } from './youtube.ts';
 
 export const AnalyzeHookTimelineSchema = z.object({
@@ -353,68 +353,21 @@ export async function analyzeVideoUrlHookTimeline(
   const systemInstruction =
     'You are an expert short-form video retention editor. Return only valid JSON following the requested schema.';
 
-  const providers: Array<{
-    name: string;
-    available: boolean;
-    run: () => Promise<{ text: string; modelUsed: string; grounded?: boolean }>;
-  }> = [
-    {
-      name: 'Gemini',
-      available: Boolean(process.env.GEMINI_API_KEY?.trim()),
-      run: async () => {
-        const res = await runGeminiInteraction({
-          input: prompt,
-          system_instruction: systemInstruction,
-          tools: shouldGround ? [{ type: 'google_search' }] : undefined,
-          timeoutMs: 18000,
-        });
-        return {
-          text: res.interaction.output_text || '',
-          modelUsed: res.modelUsed,
-          grounded: shouldGround,
-        };
-      },
+  const providers = buildOpenSourceProviders({
+    systemPrompt: systemInstruction,
+    userPrompt: prompt,
+    temperature: 0.4,
+    maxTokens: 2048,
+    jsonMode: true,
+    timeoutMs: 26000,
+  }).map((p) => ({
+    name: p.label,
+    available: p.available,
+    run: async () => {
+      const out = await p.run();
+      return { ...out, grounded: false };
     },
-    {
-      name: 'Free Open-Source AI',
-      available: true,
-      run: async () => {
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (process.env.POLLINATIONS_API_KEY?.trim()) {
-          headers.Authorization = `Bearer ${process.env.POLLINATIONS_API_KEY.trim()}`;
-        }
-        const res = await fetch('https://text.pollinations.ai/openai', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            model: 'openai-fast',
-            temperature: 0.4,
-            messages: [
-              { role: 'system', content: systemInstruction },
-              { role: 'user', content: prompt },
-            ],
-          }),
-          signal: AbortSignal.timeout(22000),
-        });
-        if (!res.ok) {
-          throw new Error(`Free open-source LLM returned HTTP ${res.status}.`);
-        }
-        const json = (await res.json()) as {
-          model?: string;
-          choices?: Array<{ message?: { content?: string } }>;
-        };
-        const content = json.choices?.[0]?.message?.content || '';
-        const cleanModel = (json.model || 'nemotron-lightning-30b')
-          .split('/')
-          .pop() || 'open-source-llm';
-        return {
-          text: content,
-          modelUsed: cleanModel,
-          grounded: false,
-        };
-      },
-    },
-  ];
+  }));
 
   const availableProviders = providers.filter((p) => p.available);
   let parsedJson: Record<string, unknown> | null = null;
