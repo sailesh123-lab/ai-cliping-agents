@@ -7,6 +7,7 @@ import { getStore, newId, saveStore } from '../config/store.ts';
 import type { ExportedClip, SubtitleStylePreset, TranscriptSegment } from '../../src/types.ts';
 import { recordFunnelEvent } from './analyticsStore.ts';
 import { probeVideoFile, renderClipWithFfmpeg } from './ffmpeg.ts';
+import { buildLocalOpenSourceMoments } from './localMomentFallback.ts';
 import { buildOpenSourceProviders } from './openSourceLlm.ts';
 import {
   analyzeKeyframesWithVision,
@@ -17,6 +18,13 @@ import {
   type SceneBoundary,
   type SilenceWindow,
 } from './multimodalVideoEngine.ts';
+import {
+  TimelinePlanSchema,
+  buildDefaultTimelinePlan,
+  renderTimelineVideoWithFfmpeg,
+  type EditedTimelineVideo,
+  type TimelineEditPlan,
+} from './timelineComposer.ts';
 
 const JOBS_FILE = path.join(STORAGE_DIR, 'smart_viral_jobs.json');
 const CACHE_FILE = path.join(STORAGE_DIR, 'smart_analysis_cache.json');
@@ -120,6 +128,11 @@ export interface SmartClipJob {
   visionMode: 'keyframe_sampling' | 'skipped';
   agentModelUsed: string | null;
   moments: SmartViralMoment[];
+  autoGenerateEditedVideo?: boolean;
+  timelinePlan?: TimelineEditPlan;
+  editedVideoStatus?: 'idle' | 'rendering' | 'completed' | 'failed';
+  editedVideoError?: string;
+  editedVideo?: EditedTimelineVideo;
   createdAt: string;
   updatedAt: string;
 }
@@ -556,6 +569,67 @@ async function runSmartViralMomentAgent(job: SmartClipJob): Promise<{
     }
   }
 
+  // All remote open-source LLM providers unavailable/rate-limited ->
+  // use honest, deterministic local open-source NLP / FFmpeg scene-cut extraction (zero invented quotes!)
+  console.warn(
+    `[smartViralMomentAgent] Remote open-source LLMs unavailable (${errs.slice(0, 5).join('; ')}). Falling back to local open-source extractor.`
+  );
+  const local = buildLocalOpenSourceMoments({
+    videoTitle: job.videoTitle,
+    durationSec: job.durationSec,
+    minSec: bounds.minSec,
+    maxSec: bounds.maxSec,
+    targetSec: bounds.targetSec,
+    clipCount: job.clipCount,
+    segments: job.transcriptSegments,
+    scenes: job.scenes,
+    visionInsights: job.visionInsights,
+  });
+  const localMoments: SmartViralMoment[] = local.moments.map((m) => {
+    const snapped = snapToSentenceAndSilence(m.start_time, m.end_time, job.transcriptSegments, job.silenceWindows, job.durationSec);
+    const breakdown: SmartMomentScoreBreakdown = {
+      hookStrength: m.hook_score,
+      emotionalEngagement: m.emotion_score,
+      informationValue: m.information_score,
+      storytelling: m.storytelling_score,
+      standaloneContext: m.standalone_context,
+      audienceRelevance: m.audience_relevance,
+    };
+    return {
+      id: newId('svm'),
+      startSec: snapped.startSec,
+      endSec: snapped.endSec,
+      durationSec: Number((snapped.endSec - snapped.startSec).toFixed(1)),
+      spokenText: snapped.spokenText,
+      mainTopic: m.main_topic,
+      category: m.category,
+      hook: m.hook,
+      alternativeHooks: m.alternative_hooks,
+      title: m.title,
+      description: m.description,
+      hashtags: m.hashtags,
+      seoKeywords: m.seo_keywords,
+      thumbnailText: m.thumbnail_text,
+      suggestedAudience: m.suggested_audience,
+      suggestedPlatform: m.suggested_platform,
+      viralScore: computeWeightedScore(breakdown),
+      scoreBreakdown: breakdown,
+      monetizationSuitability: m.monetization_suitability,
+      copyrightRisk: m.copyright_risk,
+      originalityNote: m.originality_note,
+      duplicateRisk: m.duplicate_risk,
+      reason: m.reason,
+      reviewStatus: 'pending',
+      renderStatus: 'idle',
+    };
+  });
+  if (localMoments.length > 0) {
+    return {
+      moments: localMoments.sort((a, b) => b.viralScore - a.viralScore),
+      modelUsed: local.modelUsed,
+    };
+  }
+
   throw new Error(
     `Open-source SmartViralMomentAgent could not complete (${errs.slice(0, 6).join('; ')}). Retry in ~30s or set a working LOCAL_LLM_BASE_URL / GROQ_API_KEY / MISTRAL_API_KEY / HF_TOKEN.`
   );
@@ -639,9 +713,37 @@ async function executeJob(jobId: string): Promise<void> {
         renderedClip: undefined,
       }));
       job.fromCache = true;
+      job.timelinePlan = buildDefaultTimelinePlan({
+        moments: job.moments,
+        aspectRatio: job.aspectRatio,
+        videoDurationSec: job.durationSec,
+      });
+      if (job.autoGenerateEditedVideo && job.timelinePlan.segments.length > 0) {
+        job.progress = 92;
+        job.stageMessage = 'Rendering fully edited timeline MP4 with FFmpeg…';
+        job.editedVideoStatus = 'rendering';
+        persistJobs();
+        try {
+          const edited = await renderTimelineVideoWithFfmpeg({
+            exportId: newId('tedit'),
+            inputVideoPath: fullPath,
+            plan: job.timelinePlan,
+            transcriptSegments: job.transcriptSegments,
+            hasAudio: job.hasAudio,
+          });
+          job.editedVideo = edited;
+          job.editedVideoStatus = 'completed';
+        } catch (err) {
+          job.editedVideoStatus = 'failed';
+          job.editedVideoError = err instanceof Error ? err.message : 'Auto timeline render failed.';
+        }
+      }
       job.status = 'completed';
       job.progress = 100;
-      job.stageMessage = `Loaded ${job.moments.length} cached moments instantly.`;
+      job.stageMessage =
+        job.editedVideoStatus === 'completed'
+          ? `Loaded ${job.moments.length} cached moments & rendered edited video.`
+          : `Loaded ${job.moments.length} cached moments instantly.`;
       job.updatedAt = new Date().toISOString();
       persistJobs();
       return;
@@ -733,9 +835,70 @@ async function executeJob(jobId: string): Promise<void> {
     const result = await runSmartViralMomentAgent(job);
     job.moments = result.moments;
     job.agentModelUsed = result.modelUsed;
+    job.timelinePlan = buildDefaultTimelinePlan({
+      moments: job.moments,
+      aspectRatio: job.aspectRatio,
+      videoDurationSec: job.durationSec,
+    });
+
+    if (job.autoGenerateEditedVideo && job.timelinePlan.segments.length > 0) {
+      job.progress = 92;
+      job.stageMessage = 'Stitching best moments into a fully edited timeline video…';
+      job.editedVideoStatus = 'rendering';
+      job.editedVideoError = undefined;
+      job.updatedAt = new Date().toISOString();
+      persistJobs();
+
+      try {
+        const edited = await renderTimelineVideoWithFfmpeg({
+          exportId: newId('tedit'),
+          inputVideoPath: fullPath,
+          plan: job.timelinePlan,
+          transcriptSegments: job.transcriptSegments,
+          hasAudio: job.hasAudio,
+        });
+        job.editedVideo = edited;
+        job.editedVideoStatus = 'completed';
+        const st2 = getStore();
+        st2.exportedClips = [
+          {
+            id: edited.exportId,
+            candidateId: job.id,
+            mediaId: job.mediaId,
+            title: `${job.videoTitle} — Edited Timeline`,
+            filename: edited.fileUrl.split('/').pop() || `${edited.exportId}.mp4`,
+            downloadUrl: edited.downloadUrl,
+            srtUrl: edited.srtUrl,
+            vttUrl: edited.vttUrl,
+            startSec: job.timelinePlan.segments[0]?.startSec ?? 0,
+            endSec: job.timelinePlan.segments[job.timelinePlan.segments.length - 1]?.endSec ?? job.durationSec,
+            durationSec: edited.durationSec,
+            width: edited.width,
+            height: edited.height,
+            aspectRatio: edited.aspectRatio,
+            subtitleStyle: job.timelinePlan.subtitleStyle,
+            textOverlay: job.timelinePlan.hookTitleBanner,
+            fileSizeBytes: edited.fileSizeBytes,
+            renderedWith: 'ffmpeg' as const,
+            status: 'completed' as const,
+            createdAt: edited.createdAt,
+          },
+          ...st2.exportedClips,
+        ].slice(0, 120);
+        saveStore(st2);
+        recordFunnelEvent({ event: 'first_clip_generated', path: '/agent', userId: job.userId });
+      } catch (renderErr) {
+        job.editedVideoStatus = 'failed';
+        job.editedVideoError = renderErr instanceof Error ? renderErr.message : 'Edited timeline render failed.';
+      }
+    }
+
     job.status = 'completed';
     job.progress = 100;
-    job.stageMessage = `Ready! Found ${job.moments.length} ranked viral moment${job.moments.length === 1 ? '' : 's'}.`;
+    job.stageMessage =
+      job.editedVideoStatus === 'completed'
+        ? `Ready! Found ${job.moments.length} moments & generated your fully edited timeline MP4.`
+        : `Ready! Found ${job.moments.length} ranked viral moment${job.moments.length === 1 ? '' : 's'}.`;
     job.updatedAt = new Date().toISOString();
     persistJobs();
 
@@ -798,6 +961,7 @@ export function createSmartClipJob(params: {
   aspectRatio: '9:16' | '1:1' | '16:9';
   language: 'auto' | 'english' | 'hindi' | 'hinglish';
   clipCount: number;
+  autoGenerateEditedVideo?: boolean;
 }): SmartClipJob {
   ensureLoaded();
   const now = new Date().toISOString();
@@ -833,6 +997,8 @@ export function createSmartClipJob(params: {
     visionMode: 'skipped',
     agentModelUsed: null,
     moments: [],
+    autoGenerateEditedVideo: Boolean(params.autoGenerateEditedVideo),
+    editedVideoStatus: 'idle',
     createdAt: now,
     updatedAt: now,
   };
@@ -1008,6 +1174,121 @@ export async function renderSmartClipMp4(
   } catch (err) {
     moment.renderStatus = 'failed';
     moment.renderError = err instanceof Error ? err.message : 'FFmpeg MP4 rendering failed.';
+    job.updatedAt = new Date().toISOString();
+    persistJobs();
+    throw err;
+  }
+}
+
+export { TimelinePlanSchema };
+
+export function saveSmartTimelinePlan(
+  jobId: string,
+  input: z.infer<typeof TimelinePlanSchema>
+): TimelineEditPlan | null {
+  const job = getSmartClipJobForUser(jobId, input.userId);
+  if (!job) return null;
+
+  const segments = input.segments.map((s) => {
+    const startSec = Number(Math.max(0, Math.min(Math.max(0, job.durationSec - 1.5), s.startSec)).toFixed(1));
+    const endSec = Number(Math.min(job.durationSec, Math.max(startSec + 1.5, s.endSec)).toFixed(1));
+    return {
+      id: s.id || newId('tseg'),
+      momentId: s.momentId,
+      title: s.title,
+      hook: s.hook,
+      startSec,
+      endSec,
+      durationSec: Number((endSec - startSec).toFixed(1)),
+      transition: s.transition,
+    };
+  });
+
+  const plan: TimelineEditPlan = {
+    segments,
+    aspectRatio: input.aspectRatio,
+    framingMode: input.framingMode,
+    subtitleStyle: input.subtitleStyle,
+    burnSubtitles: input.burnSubtitles,
+    hookTitleBanner: input.hookTitleBanner || '',
+    colorGrade: input.colorGrade,
+    audioNormalize: input.audioNormalize,
+    totalDurationSec: Number(segments.reduce((acc, x) => acc + x.durationSec, 0).toFixed(1)),
+    updatedAt: new Date().toISOString(),
+  };
+  job.timelinePlan = plan;
+  job.updatedAt = new Date().toISOString();
+  persistJobs();
+  return plan;
+}
+
+export async function renderSmartTimelineVideo(
+  jobId: string,
+  input: z.infer<typeof TimelinePlanSchema>
+): Promise<{ job: SmartClipJob; editedVideo: EditedTimelineVideo }> {
+  const job = getSmartClipJobForUser(jobId, input.userId);
+  if (!job) throw new Error('Analysis job not found for this account.');
+
+  const savedPlan = saveSmartTimelinePlan(jobId, input);
+  if (!savedPlan) throw new Error('Could not save timeline plan.');
+
+  const inputVideoPath = path.join(UPLOADS_DIR, path.basename(job.storedFilename));
+  if (!fs.existsSync(inputVideoPath)) {
+    throw new Error('The source video file is missing from server storage.');
+  }
+
+  job.editedVideoStatus = 'rendering';
+  job.editedVideoError = undefined;
+  job.updatedAt = new Date().toISOString();
+  persistJobs();
+
+  try {
+    const edited = await renderTimelineVideoWithFfmpeg({
+      exportId: newId('tedit'),
+      inputVideoPath,
+      plan: savedPlan,
+      transcriptSegments: job.transcriptSegments,
+      hasAudio: job.hasAudio,
+    });
+
+    job.editedVideo = edited;
+    job.editedVideoStatus = 'completed';
+    job.updatedAt = new Date().toISOString();
+    persistJobs();
+
+    const store = getStore();
+    store.exportedClips = [
+      {
+        id: edited.exportId,
+        candidateId: job.id,
+        mediaId: job.mediaId,
+        title: `${job.videoTitle} — Edited Timeline`,
+        filename: edited.fileUrl.split('/').pop() || `${edited.exportId}.mp4`,
+        downloadUrl: edited.downloadUrl,
+        srtUrl: edited.srtUrl,
+        vttUrl: edited.vttUrl,
+        startSec: savedPlan.segments[0]?.startSec ?? 0,
+        endSec: savedPlan.segments[savedPlan.segments.length - 1]?.endSec ?? job.durationSec,
+        durationSec: edited.durationSec,
+        width: edited.width,
+        height: edited.height,
+        aspectRatio: edited.aspectRatio,
+        subtitleStyle: savedPlan.subtitleStyle,
+        textOverlay: savedPlan.hookTitleBanner,
+        fileSizeBytes: edited.fileSizeBytes,
+        renderedWith: 'ffmpeg' as const,
+        status: 'completed' as const,
+        createdAt: edited.createdAt,
+      },
+      ...store.exportedClips,
+    ].slice(0, 120);
+    saveStore(store);
+
+    recordFunnelEvent({ event: 'first_clip_generated', path: '/agent', userId: job.userId });
+    return { job, editedVideo: edited };
+  } catch (err) {
+    job.editedVideoStatus = 'failed';
+    job.editedVideoError = err instanceof Error ? err.message : 'Edited timeline rendering failed.';
     job.updatedAt = new Date().toISOString();
     persistJobs();
     throw err;

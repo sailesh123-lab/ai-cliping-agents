@@ -1,3 +1,12 @@
 {
-  "events": []
+  "events": [
+    {
+      "id": "ev-9d8ea4df",
+      "event": "homepage_visit",
+      "path": "/",
+      "sessionHash": "40f4573bc3045cff",
+      "referrer": "https://aistudio.google.com/",
+      "createdAt": "2027-01-02T09:33:48.014Z"
+    }
+  ]
 }

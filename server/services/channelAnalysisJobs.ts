@@ -5,6 +5,7 @@ import { ENV, STORAGE_DIR, UPLOADS_DIR } from '../config/env.ts';
 import { getStore, newId, saveStore } from '../config/store.ts';
 import { extractAudioSegmentMp3, parseSrtContent, probeVideoFile, renderClipWithFfmpeg } from './ffmpeg.ts';
 import { getGroqConfig } from './groq.ts';
+import { buildLocalOpenSourceMoments } from './localMomentFallback.ts';
 import { buildOpenSourceProviders } from './openSourceLlm.ts';
 import { extractYouTubeVideoId, inspectYouTubeUrlMetadata, isValidYouTubeUrl } from './youtube.ts';
 import { recordFunnelEvent } from './analyticsStore.ts';
@@ -534,6 +535,54 @@ async function callAiForViralMoments(params: {
       providerErrors.push(`${provider.label}: ${shortMsg}`);
       console.warn(`[channelAnalysisJobs] ${provider.label} failed: ${shortMsg}`);
     }
+  }
+
+  console.warn(
+    `[channelAnalysisJobs] Remote open-source LLMs unavailable (${providerErrors.slice(0, 5).join('; ')}). Falling back to local open-source extractor.`
+  );
+  const local = buildLocalOpenSourceMoments({
+    videoTitle: job.title,
+    durationSec: job.durationSec || bounds.maxSec,
+    minSec: bounds.minSec,
+    maxSec: bounds.maxSec,
+    targetSec: bounds.targetSec,
+    clipCount: job.clipCount,
+    segments: job.transcriptSegments,
+    scenes: [],
+    visionInsights: [],
+  });
+  const localNormalized = normalizeMoments(
+    local.moments.map((m) => ({
+      startSec: m.start_time,
+      endSec: m.end_time,
+      hook: m.hook,
+      title: m.title,
+      description: m.description,
+      tags: m.hashtags,
+      searchKeywords: m.seo_keywords,
+      thumbnailText: m.thumbnail_text,
+      suggestedPlatform: m.suggested_platform,
+      suggestedAudience: m.suggested_audience,
+      scoreBreakdown: {
+        hookStrength: m.hook_score,
+        emotionalEngagement: m.emotion_score,
+        informationValue: m.information_score,
+        storytelling: m.storytelling_score,
+        standaloneContext: m.standalone_context,
+        audienceRelevance: m.audience_relevance,
+      },
+      monetizationSuitability: m.monetization_suitability,
+      originalityNote: m.originality_note,
+      copyrightRiskNote: 'Verify third-party audio/visual rights before monetizing.',
+      reason: m.reason,
+    }))
+  );
+  if (localNormalized.length > 0) {
+    return {
+      modelUsed: local.modelUsed,
+      moments: localNormalized,
+      sourceLabel: `Local Open-Source Extractor (${local.modelUsed})`,
+    };
   }
 
   const detail = providerErrors.length ? ` (${providerErrors.slice(0, 3).join('; ')})` : '';

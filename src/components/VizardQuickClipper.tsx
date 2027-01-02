@@ -35,6 +35,7 @@ import { useStudio } from '../context/StudioContext';
 import type { TranscriptSegment } from '../types';
 import { trackEvent } from '../utils/analytics';
 import { formatBytes, formatTime, scoreTone } from '../utils/media';
+import { EditedTimelineStudio, type EditedVideoData, type TimelinePlanData } from './EditedTimelineStudio';
 
 type DurationPreset = 'auto' | '15-30' | '30-45' | '45-60' | '60-90';
 type AspectRatio = '9:16' | '1:1' | '16:9';
@@ -156,6 +157,11 @@ interface SmartClipJob {
   visionMode: 'keyframe_sampling' | 'skipped';
   agentModelUsed: string | null;
   moments: SmartMoment[];
+  autoGenerateEditedVideo?: boolean;
+  timelinePlan?: TimelinePlanData;
+  editedVideoStatus?: 'idle' | 'rendering' | 'completed' | 'failed';
+  editedVideoError?: string;
+  editedVideo?: EditedVideoData;
   createdAt: string;
   updatedAt: string;
 }
@@ -270,6 +276,7 @@ export function VizardQuickClipper() {
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('9:16');
   const [language, setLanguage] = useState<LanguageMode>('auto');
   const [clipCount, setClipCount] = useState(5);
+  const [autoEditTimeline, setAutoEditTimeline] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
 
@@ -360,6 +367,7 @@ export function VizardQuickClipper() {
         form.append('aspectRatio', aspectRatio);
         form.append('language', language);
         form.append('clipCount', String(clipCount));
+        form.append('autoGenerateEditedVideo', String(autoEditTimeline));
         res = await fetch('/api/smart-clip/upload', { method: 'POST', body: form });
       } else if (sourceMode === 'url') {
         if (!videoUrl.trim()) {
@@ -375,6 +383,7 @@ export function VizardQuickClipper() {
             aspectRatio,
             language,
             clipCount,
+            autoGenerateEditedVideo: autoEditTimeline,
           }),
         });
       } else {
@@ -391,6 +400,7 @@ export function VizardQuickClipper() {
             aspectRatio,
             language,
             clipCount,
+            autoGenerateEditedVideo: autoEditTimeline,
           }),
         });
       }
@@ -825,11 +835,24 @@ export function VizardQuickClipper() {
             ) : (
               <>
                 <Wand2 className="w-4 h-4" />
-                <span>Get Clips in 1 Click</span>
+                <span>{autoEditTimeline ? 'Analyze & Auto-Edit Video' : 'Get Clips in 1 Click'}</span>
               </>
             )}
           </button>
         </div>
+
+        <label className="inline-flex items-center gap-2 text-[12.5px] text-[var(--app-text-muted)] cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={autoEditTimeline}
+            onChange={(e) => setAutoEditTimeline(e.target.checked)}
+            className="accent-[var(--app-accent)] w-4 h-4"
+          />
+          <span>
+            <strong className="text-[var(--app-text)]">Auto-generate 1 fully edited timeline video</strong>{' '}
+            (stitches top moments with transitions, color look, hook banner &amp; burned captions)
+          </span>
+        </label>
 
         {submitError && (
           <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-[13px] text-rose-600 dark:text-rose-300 flex items-start gap-2.5">
@@ -1001,6 +1024,12 @@ export function VizardQuickClipper() {
               </div>
             )}
 
+            {activeJob.agentModelUsed && activeJob.agentModelUsed.startsWith('local-') && (
+              <div className="text-[12px] text-[var(--app-text-muted)] bg-[var(--app-elevated)] rounded-xl px-3.5 py-2 border border-[var(--app-border)]">
+                Moments ranked locally via open-source {activeJob.agentModelUsed} (real FFmpeg scene cuts / verbatim transcript text) because remote open-weight APIs were rate-limited or unconfigured. Add a valid <code className="font-mono">GROQ_API_KEY</code>, <code className="font-mono">HF_TOKEN</code>, or <code className="font-mono">LOCAL_LLM_BASE_URL</code> (Ollama) for AI-rewritten hooks &amp; titles.
+              </div>
+            )}
+
             {/* Collapsible Multimodal Inspection */}
             {showInsights && (
               <div className="border-t border-[var(--app-border)] pt-4 space-y-3">
@@ -1091,6 +1120,27 @@ export function VizardQuickClipper() {
               </div>
             )}
           </div>
+
+          {/* Auto-Edited Multi-Segment Timeline Studio */}
+          {activeJob.moments.length > 0 && (
+            <EditedTimelineStudio
+              jobId={activeJob.id}
+              userId={userId}
+              videoDurationSec={activeJob.durationSec}
+              moments={activeJob.moments}
+              initialPlan={activeJob.timelinePlan}
+              defaultAspectRatio={activeJob.aspectRatio}
+              editedVideo={activeJob.editedVideo}
+              editedVideoStatus={activeJob.editedVideoStatus}
+              editedVideoError={activeJob.editedVideoError}
+              onJobUpdated={(patch) =>
+                setJobs((prev) =>
+                  prev.map((j) => (j.id === activeJob.id ? { ...j, ...patch } : j))
+                )
+              }
+              onToast={toast}
+            />
+          )}
 
           {/* Ranked Clip Cards Grid */}
           {activeJob.moments.length > 0 && (

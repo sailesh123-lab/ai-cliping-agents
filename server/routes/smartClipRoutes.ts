@@ -10,12 +10,15 @@ import { downloadDirectPublicVideoUrl } from '../services/safeMediaDownload.ts';
 import {
   PatchSmartMomentSchema,
   RenderSmartMomentSchema,
+  TimelinePlanSchema,
   createSmartClipJob,
   getSmartClipJobForUser,
   listSmartClipJobs,
   patchSmartMoment,
   renderSmartClipMp4,
+  renderSmartTimelineVideo,
   retrySmartClipJob,
+  saveSmartTimelinePlan,
 } from '../services/smartViralMomentAgent.ts';
 
 export const smartClipRouter = express.Router();
@@ -49,6 +52,11 @@ const OptionsSchema = z.object({
   aspectRatio: z.enum(['9:16', '1:1', '16:9']).default('9:16'),
   language: z.enum(['auto', 'english', 'hindi', 'hinglish']).default('auto'),
   clipCount: z.coerce.number().int().min(1).max(10).default(5),
+  autoGenerateEditedVideo: z
+    .union([z.boolean(), z.enum(['true', 'false', '1', '0'])])
+    .optional()
+    .transform((v) => v === true || v === 'true' || v === '1')
+    .default(false),
 });
 
 smartClipRouter.post('/upload', smartUpload.single('video'), async (req, res) => {
@@ -58,7 +66,7 @@ smartClipRouter.post('/upload', smartUpload.single('video'), async (req, res) =>
   const optsParsed = OptionsSchema.safeParse(req.body);
   const opts = optsParsed.success
     ? optsParsed.data
-    : { userId: 'guest', durationPreset: 'auto' as const, aspectRatio: '9:16' as const, language: 'auto' as const, clipCount: 5 };
+    : { userId: 'guest', durationPreset: 'auto' as const, aspectRatio: '9:16' as const, language: 'auto' as const, clipCount: 5, autoGenerateEditedVideo: false };
 
   try {
     const probed = await probeVideoFile(req.file.path);
@@ -114,6 +122,7 @@ smartClipRouter.post('/upload', smartUpload.single('video'), async (req, res) =>
       aspectRatio: opts.aspectRatio,
       language: opts.language,
       clipCount: opts.clipCount,
+      autoGenerateEditedVideo: opts.autoGenerateEditedVideo,
     });
 
     res.status(202).json({ job });
@@ -180,6 +189,7 @@ smartClipRouter.post('/from-url', async (req, res) => {
       aspectRatio: parsed.data.aspectRatio,
       language: parsed.data.language,
       clipCount: parsed.data.clipCount,
+      autoGenerateEditedVideo: parsed.data.autoGenerateEditedVideo,
     });
     res.status(202).json({ job });
   } catch (err) {
@@ -213,6 +223,7 @@ smartClipRouter.post('/from-library', (req, res) => {
     aspectRatio: parsed.data.aspectRatio,
     language: parsed.data.language,
     clipCount: parsed.data.clipCount,
+    autoGenerateEditedVideo: parsed.data.autoGenerateEditedVideo,
   });
   res.status(202).json({ job });
 });
@@ -257,5 +268,29 @@ smartClipRouter.post('/jobs/:jobId/moments/:momentId/render', async (req, res) =
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'MP4 clip rendering failed.';
     res.status(/not found|missing/i.test(msg) ? 404 : 500).json({ error: msg });
+  }
+});
+
+smartClipRouter.post('/jobs/:jobId/timeline', (req, res) => {
+  const parsed = TimelinePlanSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid timeline plan.' });
+  }
+  const plan = saveSmartTimelinePlan(req.params.jobId, parsed.data);
+  if (!plan) return res.status(404).json({ error: 'Analysis job not found for this account.' });
+  res.json({ timelinePlan: plan });
+});
+
+smartClipRouter.post('/jobs/:jobId/timeline/render', async (req, res) => {
+  const parsed = TimelinePlanSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid timeline render request.' });
+  }
+  try {
+    const out = await renderSmartTimelineVideo(req.params.jobId, parsed.data);
+    res.json(out);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Edited timeline rendering failed.';
+    res.status(/not found for this account|missing from server/i.test(msg) ? 404 : 500).json({ error: msg });
   }
 });

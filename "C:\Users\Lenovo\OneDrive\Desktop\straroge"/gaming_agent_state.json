@@ -481,6 +481,26 @@
   "candidates": [],
   "exportedClips": [
     {
+      "id": "tedit-71694331",
+      "candidateId": "scj-a9754d9a",
+      "mediaId": "med-bc6de30a",
+      "title": "four_scene_verify — Edited Timeline",
+      "filename": "tedit-71694331_edited_9x16.mp4",
+      "downloadUrl": "/api/files/exports/tedit-71694331_edited_9x16.mp4?download=1",
+      "startSec": 0,
+      "endSec": 32,
+      "durationSec": 32,
+      "width": 1080,
+      "height": 1920,
+      "aspectRatio": "9:16",
+      "subtitleStyle": "bold",
+      "textOverlay": "Watch how lighting shifts change the mood of this scene",
+      "fileSizeBytes": 629485,
+      "renderedWith": "ffmpeg",
+      "status": "completed",
+      "createdAt": "2027-01-02T09:46:59.903Z"
+    },
+    {
       "id": "exp-a655d690",
       "mediaId": "sty-69a4b744",
       "title": "[2D Story] GTA 6 Secret Rival",
