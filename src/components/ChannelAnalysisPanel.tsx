@@ -13,6 +13,7 @@ import {
   FileText,
   Film,
   Flame,
+  Link2,
   Loader2,
   RefreshCw,
   RotateCcw,
@@ -25,6 +26,7 @@ import {
   ThumbsUp,
   Upload,
   Video,
+  X,
   XCircle,
   Youtube,
 } from 'lucide-react';
@@ -194,7 +196,7 @@ function isJobActive(status: ChannelJobStatus) {
 
 export function ChannelAnalysisPanel() {
   const { user } = useAuth();
-  const { state, refreshState, toast } = useStudio();
+  const { state, refreshState, uploadVideoFile, toast } = useStudio();
   const userId = user?.uid || 'guest';
 
   // Discovery state
@@ -228,6 +230,19 @@ export function ChannelAnalysisPanel() {
   const [textOverlay, setTextOverlay] = useState('');
   const [momentBusyId, setMomentBusyId] = useState<string | null>(null);
   const [renderErrors, setRenderErrors] = useState<Record<string, string>>({});
+
+  // Inline "Upload in Library & Link" modal state
+  const [uploadModalOpen, setUploadModalOpen] = useState(false);
+  const [uploadTargetJob, setUploadTargetJob] = useState<ChannelAnalysisJob | null>(null);
+  const [uploadTargetMoment, setUploadTargetMoment] = useState<ChannelViralMoment | null>(null);
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadMode, setUploadMode] = useState<'file' | 'url'>('file');
+  const [directVideoUrl, setDirectVideoUrl] = useState('');
+  const [uploadAuthorized, setUploadAuthorized] = useState(false);
+  const [uploadOwnershipNote, setUploadOwnershipNote] = useState('');
+  const [uploadingToLibrary, setUploadingToLibrary] = useState(false);
+  const [uploadModalError, setUploadModalError] = useState('');
+  const [linkingMedia, setLinkingMedia] = useState(false);
 
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -469,7 +484,66 @@ export function ChannelAnalysisPanel() {
     }
   };
 
-  const handleRenderMoment = async (job: ChannelAnalysisJob, moment: ChannelViralMoment) => {
+  const handleLinkMediaToJob = async (jobId: string, mediaId: string): Promise<ChannelAnalysisJob | null> => {
+    if (!mediaId) return null;
+    setLinkingMedia(true);
+    try {
+      const res = await fetch(`/api/channel-agent/jobs/${encodeURIComponent(jobId)}/link-media`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mediaId }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        job?: ChannelAnalysisJob;
+        error?: string;
+      };
+      if (!res.ok || !json.job) {
+        throw new Error(json.error || `Could not link video (${res.status}).`);
+      }
+      setJobs((prev) => prev.map((j) => (j.id === jobId ? json.job! : j)));
+      setLinkedMediaId(mediaId);
+      setRenderErrors((prev) => {
+        const next = { ...prev };
+        for (const m of json.job!.moments) {
+          if (m.renderStatus !== 'failed') delete next[m.id];
+        }
+        return next;
+      });
+      toast('Authorized video linked to this job.', 'success');
+      return json.job;
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Failed to link video.', 'error');
+      return null;
+    } finally {
+      setLinkingMedia(false);
+    }
+  };
+
+  const openUploadModal = (job?: ChannelAnalysisJob | null, moment?: ChannelViralMoment | null) => {
+    setUploadTargetJob(job ?? null);
+    setUploadTargetMoment(moment ?? null);
+    setUploadMode('file');
+    setDirectVideoUrl('');
+    setUploadFile(null);
+    setUploadAuthorized(false);
+    setUploadOwnershipNote('');
+    setUploadModalError('');
+    setUploadModalOpen(true);
+  };
+
+  const closeUploadModal = () => {
+    if (uploadingToLibrary) return;
+    setUploadModalOpen(false);
+    setUploadTargetJob(null);
+    setUploadTargetMoment(null);
+    setUploadModalError('');
+  };
+
+  const handleRenderMoment = async (
+    job: ChannelAnalysisJob,
+    moment: ChannelViralMoment,
+    overrideMediaId?: string
+  ) => {
     setMomentBusyId(moment.id);
     setRenderErrors((prev) => {
       const next = { ...prev };
@@ -497,7 +571,7 @@ export function ChannelAnalysisPanel() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             userId,
-            linkedMediaId: linkedMediaId || job.linkedMediaId || undefined,
+            linkedMediaId: overrideMediaId || job.linkedMediaId || linkedMediaId || undefined,
             aspectRatio,
             framingMode,
             subtitleStyle,
@@ -535,6 +609,81 @@ export function ChannelAnalysisPanel() {
       toast(msg, 'error');
     } finally {
       setMomentBusyId(null);
+    }
+  };
+
+  const handleInlineUploadSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setUploadModalError('');
+    if (uploadMode === 'file' && !uploadFile) {
+      setUploadModalError('Choose a video file (MP4, MOV, MKV, AVI, or WebM).');
+      return;
+    }
+    if (uploadMode === 'url' && !directVideoUrl.trim()) {
+      setUploadModalError('Paste a direct public video URL (e.g. https://.../video.mp4).');
+      return;
+    }
+    if (!uploadAuthorized) {
+      setUploadModalError('Confirm that you own or have permission to process this video.');
+      return;
+    }
+    setUploadingToLibrary(true);
+    const targetJob = uploadTargetJob;
+    const targetMoment = uploadTargetMoment;
+    try {
+      let mediaId = '';
+      if (uploadMode === 'url') {
+        const res = await fetch('/api/media/import-url', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url: directVideoUrl.trim(),
+            authorizedSource: true,
+            ownershipNote: uploadOwnershipNote.trim(),
+            sourceVideoId: targetJob?.videoId || undefined,
+          }),
+        });
+        const json = (await res.json().catch(() => ({}))) as { id?: string; filename?: string; error?: string };
+        if (!res.ok || !json.id) {
+          throw new Error(json.error || `Could not import video URL (${res.status}).`);
+        }
+        mediaId = json.id;
+        await refreshState();
+        toast(`Imported ${json.filename || 'video'} to Library`, 'success');
+      } else {
+        const fd = new FormData();
+        fd.append('video', uploadFile!);
+        fd.append('authorizedSource', 'true');
+        fd.append('ownershipNote', uploadOwnershipNote.trim());
+        if (targetJob?.videoId) {
+          fd.append('sourceVideoId', targetJob.videoId);
+        }
+        const media = await uploadVideoFile(fd);
+        mediaId = media.id;
+      }
+
+      setLinkedMediaId(mediaId);
+
+      let updatedJob: ChannelAnalysisJob | null = targetJob;
+      if (targetJob) {
+        updatedJob = await handleLinkMediaToJob(targetJob.id, mediaId);
+      }
+
+      setUploadModalOpen(false);
+      setUploadTargetJob(null);
+      setUploadTargetMoment(null);
+      setUploadFile(null);
+      setDirectVideoUrl('');
+      setUploadAuthorized(false);
+      setUploadOwnershipNote('');
+
+      if (updatedJob && targetMoment) {
+        void handleRenderMoment(updatedJob, targetMoment, mediaId);
+      }
+    } catch (err) {
+      setUploadModalError(err instanceof Error ? err.message : 'Upload failed.');
+    } finally {
+      setUploadingToLibrary(false);
     }
   };
 
@@ -707,12 +856,22 @@ export function ChannelAnalysisPanel() {
               Linking an uploaded video from <strong>My Video Library</strong> enables full <strong>Whisper audio transcription</strong> and real <strong>FFmpeg MP4 export</strong>. Without it, analysis uses authorized creator transcripts or public chapters &amp; metadata.
             </span>
           </div>
-          <Link
-            to="/library"
-            className="inline-flex items-center gap-1 font-medium text-[var(--app-accent)] whitespace-nowrap shrink-0 hover:underline"
-          >
-            <Upload className="w-3.5 h-3.5" /> Open Library
-          </Link>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => openUploadModal(null, null)}
+              className="min-h-[34px] px-3 rounded-lg text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              style={{ background: 'var(--app-accent)', color: 'var(--app-accent-fg)' }}
+            >
+              <Upload className="w-3.5 h-3.5" /> Upload in Library
+            </button>
+            <Link
+              to="/library"
+              className="inline-flex items-center gap-1 font-medium text-[var(--app-accent)] whitespace-nowrap shrink-0 hover:underline px-1"
+            >
+              Open Library
+            </Link>
+          </div>
         </div>
 
         {showTranscriptBox && (
@@ -1070,10 +1229,67 @@ export function ChannelAnalysisPanel() {
                 {/* Global Clip Export Bar */}
                 {activeJob.moments.length > 0 && (
                   <div className="pt-3 border-t border-[var(--app-border)] space-y-2.5">
-                    <div className="flex items-center gap-2 text-[12px] font-semibold text-[var(--app-text)]">
-                      <Clapperboard className="w-4 h-4 text-[var(--app-accent)]" />
-                      FFmpeg Clip Export Settings
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-[12px] font-semibold text-[var(--app-text)]">
+                        <Clapperboard className="w-4 h-4 text-[var(--app-accent)]" />
+                        FFmpeg Clip Export Settings
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openUploadModal(activeJob, null)}
+                        className="min-h-[32px] px-3 rounded-lg text-[11.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer border border-[var(--app-border)] bg-[var(--app-elevated)] text-[var(--app-text)] hover:border-[var(--app-accent)]"
+                      >
+                        <Upload className="w-3.5 h-3.5 text-[var(--app-accent)]" /> Upload in Library
+                      </button>
                     </div>
+
+                    {/* Linked Authorized Source Video Row */}
+                    {(() => {
+                      const activeLinkedMedia = authorizedMedia.find(
+                        (m) => m.id === (activeJob.linkedMediaId || linkedMediaId)
+                      );
+                      return (
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-2 rounded-xl px-3 py-2 bg-[var(--app-canvas)] border border-[var(--app-border)]">
+                          <div className="flex items-center gap-2 text-[12px] min-w-0 flex-1">
+                            {activeLinkedMedia ? (
+                              <>
+                                <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                                <span className="text-[var(--app-text)] truncate">
+                                  Source video linked: <strong>{activeLinkedMedia.filename}</strong> ({formatTime(activeLinkedMedia.durationSec)})
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <Film className="w-4 h-4 text-amber-500 shrink-0" />
+                                <span className="text-[var(--app-text-muted)]">
+                                  Link an authorized video file from My Video Library to generate real MP4 clips.
+                                </span>
+                              </>
+                            )}
+                          </div>
+                          {authorizedMedia.length > 0 && (
+                            <select
+                              value={activeJob.linkedMediaId || ''}
+                              disabled={linkingMedia}
+                              aria-label="Link authorized video from My Video Library"
+                              onChange={(e) => {
+                                const id = e.target.value;
+                                if (id) void handleLinkMediaToJob(activeJob.id, id);
+                              }}
+                              className="min-h-[34px] rounded-lg px-2.5 bg-[var(--app-elevated)] border border-[var(--app-border)] text-[12px] text-[var(--app-text)] sm:max-w-[230px]"
+                            >
+                              <option value="">Select from Library…</option>
+                              {authorizedMedia.map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.filename} ({formatTime(m.durationSec)})
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+                      );
+                    })()}
+
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                       <select
                         value={aspectRatio}
@@ -1286,12 +1502,14 @@ export function ChannelAnalysisPanel() {
                           <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
                           {errText}
                         </span>
-                        <Link
-                          to="/library"
-                          className="text-[12px] font-semibold underline shrink-0"
+                        <button
+                          type="button"
+                          onClick={() => openUploadModal(activeJob, m)}
+                          className="min-h-[34px] px-3 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                          style={{ background: 'var(--app-accent)', color: 'var(--app-accent-fg)' }}
                         >
-                          Upload in Library
-                        </Link>
+                          <Upload className="w-3.5 h-3.5" /> Upload in Library
+                        </button>
                       </div>
                     )}
 
@@ -1415,6 +1633,257 @@ export function ChannelAnalysisPanel() {
           )}
         </div>
       </div>
+
+      {/* Inline Upload in Library & Link Modal */}
+      {uploadModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="upload-library-modal-title"
+          onClick={closeUploadModal}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-5 sm:p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <h3
+                  id="upload-library-modal-title"
+                  className="font-[var(--font-display)] font-semibold text-[16px] text-[var(--app-text)] flex items-center gap-2"
+                >
+                  <Upload className="w-4 h-4 text-[var(--app-accent)]" />
+                  Upload Authorized Video to Library
+                </h3>
+                <p className="text-[12.5px] text-[var(--app-text-muted)]">
+                  {uploadTargetMoment
+                    ? `Upload your authorized copy to link it and generate "${uploadTargetMoment.title}".`
+                    : uploadTargetJob
+                    ? `Upload your authorized copy to link it directly to "${uploadTargetJob.title}".`
+                    : 'Saves directly to My Video Library for Whisper transcription and real FFmpeg MP4 clipping.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closeUploadModal}
+                disabled={uploadingToLibrary}
+                aria-label="Close upload dialog"
+                className="p-1.5 rounded-lg text-[var(--app-text-subtle)] hover:text-[var(--app-text)] hover:bg-[var(--app-elevated)] cursor-pointer disabled:opacity-40"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {uploadTargetJob && authorizedMedia.length > 0 && (
+              <div className="rounded-xl p-3 bg-[var(--app-canvas)] border border-[var(--app-border)] space-y-2">
+                <div className="text-[11.5px] font-medium text-[var(--app-text-muted)]">
+                  Or link a video already in My Video Library:
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {authorizedMedia.slice(0, 4).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      disabled={linkingMedia || uploadingToLibrary}
+                      onClick={async () => {
+                        const updated = await handleLinkMediaToJob(uploadTargetJob.id, m.id);
+                        if (updated) {
+                          const momentToRun = uploadTargetMoment;
+                          setUploadModalOpen(false);
+                          setUploadTargetJob(null);
+                          setUploadTargetMoment(null);
+                          if (momentToRun) {
+                            void handleRenderMoment(updated, momentToRun, m.id);
+                          }
+                        }
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg text-[11.5px] border border-[var(--app-border)] bg-[var(--app-elevated)] text-[var(--app-text)] hover:border-[var(--app-accent)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <Film className="w-3 h-3 text-[var(--app-accent)] shrink-0" />
+                      <span className="truncate max-w-[190px]">{m.filename}</span>
+                      <span className="text-[var(--app-text-subtle)]">({formatTime(m.durationSec)})</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[var(--app-canvas)] border border-[var(--app-border)]">
+              <button
+                type="button"
+                onClick={() => {
+                  setUploadMode('file');
+                  setUploadModalError('');
+                }}
+                className={`min-h-[36px] rounded-lg text-[12.5px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                  uploadMode === 'file'
+                    ? 'bg-[var(--app-elevated)] text-[var(--app-text)] border border-[var(--app-border)] shadow-sm'
+                    : 'text-[var(--app-text-muted)] hover:text-[var(--app-text)]'
+                }`}
+              >
+                <Upload className="w-3.5 h-3.5" /> Upload File
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setUploadMode('url');
+                  setUploadModalError('');
+                }}
+                className={`min-h-[36px] rounded-lg text-[12.5px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                  uploadMode === 'url'
+                    ? 'bg-[var(--app-elevated)] text-[var(--app-text)] border border-[var(--app-border)] shadow-sm'
+                    : 'text-[var(--app-text-muted)] hover:text-[var(--app-text)]'
+                }`}
+              >
+                <Link2 className="w-3.5 h-3.5" /> Direct Video URL
+              </button>
+            </div>
+
+            <form onSubmit={handleInlineUploadSubmit} className="space-y-3.5">
+              {uploadMode === 'file' ? (
+                <label className="block border-2 border-dashed border-[var(--app-border)] hover:border-[var(--app-accent)] rounded-xl p-5 text-center cursor-pointer bg-[var(--app-canvas)] transition-colors">
+                  <input
+                    type="file"
+                    accept="video/mp4,video/quicktime,video/x-matroska,video/x-msvideo,video/webm,.mp4,.mov,.mkv,.avi,.webm"
+                    className="hidden"
+                    onChange={(e) => {
+                      setUploadFile(e.target.files?.[0] || null);
+                      setUploadModalError('');
+                    }}
+                  />
+                  {uploadFile ? (
+                    <div className="space-y-1">
+                      <div className="text-[13px] font-semibold text-[var(--app-text)] truncate">
+                        {uploadFile.name}
+                      </div>
+                      <div className="text-[11.5px] text-[var(--app-text-subtle)]">
+                        {formatBytes(uploadFile.size)} • Click to replace
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5 text-[var(--app-text-muted)]">
+                      <Video className="w-7 h-7 mx-auto text-[var(--app-accent)]" />
+                      <div className="text-[13px] font-medium text-[var(--app-text)]">
+                        Choose a video file (MP4, MOV, MKV, AVI, WebM)
+                      </div>
+                      <div className="text-[11.5px] text-[var(--app-text-subtle)]">
+                        Own a YouTube video? Download it from <strong>YouTube Studio → Content → Download</strong>, then upload here.
+                      </div>
+                    </div>
+                  )}
+                </label>
+              ) : (
+                <div className="space-y-2 rounded-xl p-4 bg-[var(--app-canvas)] border border-[var(--app-border)]">
+                  <label className="block space-y-1">
+                    <span className="text-[12px] font-medium text-[var(--app-text)]">
+                      Direct Public Video URL
+                    </span>
+                    <input
+                      type="url"
+                      value={directVideoUrl}
+                      onChange={(e) => {
+                        setDirectVideoUrl(e.target.value);
+                        setUploadModalError('');
+                      }}
+                      placeholder="https://example.com/your-video.mp4"
+                      className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--app-elevated)] border border-[var(--app-border)] text-[12.5px] text-[var(--app-text)] placeholder:text-[var(--app-text-subtle)] focus:outline-none focus:border-[var(--app-accent)]"
+                    />
+                  </label>
+                  <p className="text-[11.5px] text-[var(--app-text-subtle)] leading-relaxed">
+                    Works with direct <strong>.mp4</strong>, <strong>.mov</strong>, <strong>.webm</strong>, <strong>.mkv</strong>, or <strong>.avi</strong> file links from your own cloud storage, CDN, or server. For YouTube videos, export your copy from YouTube Studio and use the <strong>Upload File</strong> tab.
+                  </p>
+                </div>
+              )}
+
+              <label className="block space-y-1">
+                <span className="text-[11.5px] font-medium text-[var(--app-text-muted)]">
+                  Ownership / Permission Note (optional)
+                </span>
+                <input
+                  type="text"
+                  value={uploadOwnershipNote}
+                  onChange={(e) => setUploadOwnershipNote(e.target.value)}
+                  placeholder="e.g. My own recording / Creator licensed footage"
+                  className="w-full min-h-[40px] px-3 rounded-xl bg-[var(--app-canvas)] border border-[var(--app-border)] text-[12.5px] text-[var(--app-text)] placeholder:text-[var(--app-text-subtle)]"
+                />
+              </label>
+
+              <label className="flex items-start gap-2.5 text-[12px] text-[var(--app-text-muted)] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={uploadAuthorized}
+                  onChange={(e) => setUploadAuthorized(e.target.checked)}
+                  className="mt-0.5 accent-[var(--app-accent)]"
+                />
+                <span>
+                  I confirm I own or have written permission from the creator to upload and clip this video.
+                </span>
+              </label>
+
+              {uploadModalError && (
+                <div className="rounded-xl p-2.5 bg-rose-500/10 border border-rose-500/30 text-[12px] text-rose-500 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{uploadModalError}</span>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--app-border)]">
+                <Link
+                  to="/library"
+                  onClick={closeUploadModal}
+                  className="text-[12px] text-[var(--app-text-subtle)] hover:text-[var(--app-accent)] hover:underline"
+                >
+                  Open full Library page
+                </Link>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={uploadingToLibrary}
+                    onClick={closeUploadModal}
+                    className="min-h-[40px] px-3.5 rounded-xl text-[12.5px] font-medium border border-[var(--app-border)] bg-[var(--app-elevated)] text-[var(--app-text)] cursor-pointer disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={
+                      uploadingToLibrary ||
+                      !uploadAuthorized ||
+                      (uploadMode === 'file' ? !uploadFile : !directVideoUrl.trim())
+                    }
+                    className="min-h-[40px] px-4 rounded-xl text-[12.5px] font-medium inline-flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+                    style={{ background: 'var(--app-accent)', color: 'var(--app-accent-fg)' }}
+                  >
+                    {uploadingToLibrary ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : uploadMode === 'url' ? (
+                      <Link2 className="w-4 h-4" />
+                    ) : (
+                      <Upload className="w-4 h-4" />
+                    )}
+                    {uploadingToLibrary
+                      ? uploadMode === 'url'
+                        ? 'Importing…'
+                        : 'Uploading…'
+                      : uploadTargetMoment
+                      ? uploadMode === 'url'
+                        ? 'Import & Generate MP4'
+                        : 'Upload & Generate MP4'
+                      : uploadTargetJob
+                      ? uploadMode === 'url'
+                        ? 'Import & Link Video'
+                        : 'Upload & Link Video'
+                      : uploadMode === 'url'
+                      ? 'Import to Library'
+                      : 'Upload to Library'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

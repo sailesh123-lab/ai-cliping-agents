@@ -1,6 +1,11 @@
-# Optional Python ML Worker Dependencies for Self-Hosted / Render Background Worker
+# Open-Source Python ML Worker Dependencies for AI Clip Studio (Local Windows / Linux Worker)
 # Install with: pip install -r worker/requirements.txt
-# Default Node.js server works out of the box without these using FFmpeg + Gemini/Groq APIs.
+# Default Node.js server works out of the box without these using FFmpeg + open-source cloud fallback.
 faster-whisper>=1.0.3
 scenedetect[opencv]>=0.6.4
+opencv-python-headless>=4.9.0
+librosa>=0.10.2
+soundfile>=0.12.1
 numpy>=1.24.0
+supabase>=2.5.0
+requests>=2.31.0

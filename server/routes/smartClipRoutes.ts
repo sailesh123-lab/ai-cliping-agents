@@ -50,8 +50,13 @@ const OptionsSchema = z.object({
   userId: z.string().trim().max(100).optional().default('guest'),
   durationPreset: z.enum(['auto', '15-30', '30-45', '45-60', '60-90']).default('auto'),
   aspectRatio: z.enum(['9:16', '1:1', '16:9']).default('9:16'),
-  language: z.enum(['auto', 'english', 'hindi', 'hinglish']).default('auto'),
+  language: z.enum(['auto', 'english', 'hindi', 'hinglish', 'nepali']).default('auto'),
   clipCount: z.coerce.number().int().min(1).max(10).default(5),
+  autoRenderClips: z
+    .union([z.boolean(), z.enum(['true', 'false', '1', '0'])])
+    .optional()
+    .transform((v) => (v === undefined ? true : v === true || v === 'true' || v === '1'))
+    .default(true),
   autoGenerateEditedVideo: z
     .union([z.boolean(), z.enum(['true', 'false', '1', '0'])])
     .optional()
@@ -66,7 +71,15 @@ smartClipRouter.post('/upload', smartUpload.single('video'), async (req, res) =>
   const optsParsed = OptionsSchema.safeParse(req.body);
   const opts = optsParsed.success
     ? optsParsed.data
-    : { userId: 'guest', durationPreset: 'auto' as const, aspectRatio: '9:16' as const, language: 'auto' as const, clipCount: 5, autoGenerateEditedVideo: false };
+    : {
+        userId: 'guest',
+        durationPreset: 'auto' as const,
+        aspectRatio: '9:16' as const,
+        language: 'auto' as const,
+        clipCount: 5,
+        autoRenderClips: true,
+        autoGenerateEditedVideo: false,
+      };
 
   try {
     const probed = await probeVideoFile(req.file.path);
@@ -122,6 +135,7 @@ smartClipRouter.post('/upload', smartUpload.single('video'), async (req, res) =>
       aspectRatio: opts.aspectRatio,
       language: opts.language,
       clipCount: opts.clipCount,
+      autoRenderClips: opts.autoRenderClips,
       autoGenerateEditedVideo: opts.autoGenerateEditedVideo,
     });
 
@@ -189,6 +203,7 @@ smartClipRouter.post('/from-url', async (req, res) => {
       aspectRatio: parsed.data.aspectRatio,
       language: parsed.data.language,
       clipCount: parsed.data.clipCount,
+      autoRenderClips: parsed.data.autoRenderClips,
       autoGenerateEditedVideo: parsed.data.autoGenerateEditedVideo,
     });
     res.status(202).json({ job });
@@ -223,6 +238,7 @@ smartClipRouter.post('/from-library', (req, res) => {
     aspectRatio: parsed.data.aspectRatio,
     language: parsed.data.language,
     clipCount: parsed.data.clipCount,
+    autoRenderClips: parsed.data.autoRenderClips,
     autoGenerateEditedVideo: parsed.data.autoGenerateEditedVideo,
   });
   res.status(202).json({ job });

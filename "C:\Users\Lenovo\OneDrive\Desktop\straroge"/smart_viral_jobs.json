@@ -1,1 +1,169 @@
-[]
+[
+  {
+    "id": "scj-86924cbc",
+    "userId": "smoke_ai_clips",
+    "mediaId": "med-00224094",
+    "storedFilename": "svid-9a9b2900.mp4",
+    "videoTitle": "smoke_3scene_36s",
+    "sourceKind": "upload",
+    "fileSizeBytes": 353032,
+    "durationSec": 36,
+    "width": 640,
+    "height": 360,
+    "fps": 25,
+    "hasAudio": true,
+    "durationPreset": "15-30",
+    "aspectRatio": "9:16",
+    "language": "english",
+    "clipCount": 3,
+    "fileHash": "6e2e06802efe80dd26f945c0",
+    "fromCache": false,
+    "status": "completed",
+    "progress": 100,
+    "stageMessage": "Ready! Found 1 moments & validated 1 playable MP4 clip.",
+    "transcriptSource": "none",
+    "transcriptSegments": [],
+    "scenes": [
+      {
+        "index": 0,
+        "timeSec": 0
+      },
+      {
+        "index": 1,
+        "timeSec": 12
+      },
+      {
+        "index": 2,
+        "timeSec": 24
+      }
+    ],
+    "silenceWindows": [],
+    "visionInsights": [
+      {
+        "timeSec": 0,
+        "summary": "Keyframe #1 measured locally via FFmpeg signalstats: balanced lighting (luma 87/255), warm/red-magenta palette (saturation 126).",
+        "hasSpeaker": false,
+        "visualType": "b_roll"
+      },
+      {
+        "timeSec": 12,
+        "summary": "Keyframe #2 measured locally via FFmpeg signalstats: low-key/dark lighting (luma 46/255), cool/blue palette (saturation 128).",
+        "hasSpeaker": false,
+        "visualType": "other"
+      },
+      {
+        "timeSec": 24,
+        "summary": "Keyframe #3 measured locally via FFmpeg signalstats: balanced lighting (luma 90/255), green/teal palette (saturation 77).",
+        "hasSpeaker": false,
+        "visualType": "other"
+      }
+    ],
+    "visionModelUsed": "ffmpeg-signalstats-local",
+    "visionMode": "keyframe_sampling",
+    "agentModelUsed": "nemotron-lightning-3p5-30b-a3b",
+    "moments": [
+      {
+        "id": "svm-5e3f8f70",
+        "startSec": 0,
+        "endSec": 34.5,
+        "durationSec": 34.5,
+        "spokenText": "",
+        "mainTopic": "visual pacing and color psychology",
+        "category": "storytelling",
+        "hook": "Warm b-roll opens with balanced lighting and red-magenta tones",
+        "alternativeHooks": [
+          "From warmth to darkness: a visual shift",
+          "Red-magenta palette sets the opening mood",
+          "Balanced lighting meets cool blue contrast"
+        ],
+        "title": "Visual Journey: Warmth to Cool Blue",
+        "description": "A 34-second edit pacing through distinct lighting and color shifts, from warm red-magenta to cool blue and teal tones.",
+        "hashtags": [
+          "#shorts",
+          "#visualstorytelling",
+          "#colorpalette"
+        ],
+        "seoKeywords": [
+          "visual pacing",
+          "color psychology",
+          "lighting shifts"
+        ],
+        "thumbnailText": "WARM TO COOL SHIFT",
+        "suggestedAudience": "editors, designers, and visual storytellers",
+        "suggestedPlatform": "YouTube Shorts",
+        "viralScore": 79,
+        "scoreBreakdown": {
+          "hookStrength": 82,
+          "emotionalEngagement": 78,
+          "informationValue": 70,
+          "curiositySurprise": 80,
+          "standaloneContext": 85,
+          "visualEngagement": 76,
+          "audioClarity": 94,
+          "storytelling": 72,
+          "audienceRelevance": 76
+        },
+        "penaltiesApplied": [],
+        "monetizationSuitability": "advertiser_friendly",
+        "copyrightRisk": "low",
+        "originalityNote": "Clip relies on visual pacing and natural scene changes; no spoken transcript available.",
+        "duplicateRisk": "low",
+        "reason": "Opens with a strong, balanced keyframe and pivots through two distinct lighting/color shifts, creating a natural narrative arc without dialogue.",
+        "reviewStatus": "pending",
+        "renderStatus": "completed",
+        "renderedClip": {
+          "exportId": "sclip-aaec0490",
+          "fileUrl": "/api/files/exports/sclip-aaec0490_9x16.mp4",
+          "downloadUrl": "/api/files/exports/sclip-aaec0490_9x16.mp4?download=1",
+          "validated": true,
+          "aspectRatio": "9:16",
+          "framingMode": "fit_blur",
+          "width": 1080,
+          "height": 1920,
+          "fileSizeBytes": 482754,
+          "durationSec": 34.5,
+          "createdAt": "2027-01-02T10:15:55.197Z"
+        }
+      }
+    ],
+    "autoRenderClips": true,
+    "clipsRenderedCount": 1,
+    "clipsTargetCount": 1,
+    "autoGenerateEditedVideo": false,
+    "editedVideoStatus": "idle",
+    "createdAt": "2027-01-02T10:14:58.989Z",
+    "updatedAt": "2027-01-02T10:15:55.197Z",
+    "transcriptNote": "Open-source Whisper is not enabled yet (set PYTHON_WORKER_ENABLED=1 with worker/requirements.txt, or verify GROQ_API_KEY / HF_TOKEN for Whisper v3 Turbo). FFmpeg scene & local keyframe analysis ran.",
+    "audioMetrics": {
+      "meanVolumeDb": -21.1,
+      "maxVolumeDb": -11.3,
+      "clarityScore": 94,
+      "silenceRatio": 0
+    },
+    "timelinePlan": {
+      "segments": [
+        {
+          "id": "tseg-d025402d",
+          "momentId": "svm-5e3f8f70",
+          "title": "Visual Journey: Warmth to Cool Blue",
+          "hook": "Warm b-roll opens with balanced lighting and red-magenta tones",
+          "startSec": 0,
+          "endSec": 34.5,
+          "durationSec": 34.5,
+          "transition": "cut"
+        }
+      ],
+      "aspectRatio": "9:16",
+      "framingMode": "fit_blur",
+      "subtitleStyle": "bold",
+      "burnSubtitles": true,
+      "hookTitleBanner": "Warm b-roll opens with balanced lighting and red-magenta",
+      "colorGrade": "vibrant",
+      "audioNormalize": true,
+      "totalDurationSec": 34.5,
+      "updatedAt": "2027-01-02T10:15:11.211Z"
+    },
+    "supabaseSynced": false,
+    "supabaseNote": "Invalid path specified in request URL"
+  }
+]

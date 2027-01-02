@@ -10,6 +10,7 @@ import {
   StartAnalysisJobSchema,
   getChannelAnalysisJob,
   listChannelAnalysisJobs,
+  linkMediaToChannelAnalysisJob,
   renderChannelMomentWithFfmpeg,
   retryChannelAnalysisJob,
   startChannelVideoAnalysisJob,
@@ -117,6 +118,23 @@ channelAgentRouter.patch('/jobs/:jobId/moments/:momentId', (req, res) => {
   const moment = updateMomentReviewStatus(req.params.jobId, req.params.momentId, parsed.data.reviewStatus);
   if (!moment) return res.status(404).json({ error: 'Moment or job not found.' });
   res.json({ moment });
+});
+
+channelAgentRouter.patch('/jobs/:jobId/link-media', (req, res) => {
+  const parsed = z
+    .object({ mediaId: z.string().trim().min(1, 'Select a valid video from My Video Library.') })
+    .safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid mediaId.' });
+  }
+  try {
+    const job = linkMediaToChannelAnalysisJob(req.params.jobId, parsed.data.mediaId);
+    res.json({ job });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Failed to link video.';
+    const status = /not found|missing|confirm authorization/i.test(msg) ? 400 : 500;
+    res.status(status).json({ error: msg });
+  }
 });
 
 channelAgentRouter.post('/jobs/:jobId/moments/:momentId/render', async (req, res) => {

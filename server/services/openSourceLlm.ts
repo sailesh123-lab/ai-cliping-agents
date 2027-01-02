@@ -69,15 +69,16 @@ export function buildOpenSourceProviders(params: {
   const hfToken = (process.env.HF_TOKEN || process.env.HUGGINGFACE_TOKEN || '').trim();
   const polKey = (process.env.POLLINATIONS_API_KEY || '').trim();
 
+  const localCdKey = localEndpoint ? `local:${localEndpoint}` : '';
+  const groqCdKey = groqKey ? `groq:${groqKey.slice(-6)}` : '';
+  const mistralCdKey = mistralKey ? `mistral:${mistralKey.slice(-6)}` : '';
+  const hfCdKey = hfToken ? `hf:${hfToken.slice(-6)}` : '';
+
   return [
     {
       label: 'Ollama/Local Open-Source',
-      available: Boolean(localEndpoint),
+      available: Boolean(localEndpoint) && !getCooldown(localCdKey),
       run: async () => {
-        const cdKey = `local:${localEndpoint}`;
-        const blocked = getCooldown(cdKey);
-        if (blocked) throw new Error(blocked);
-
         const model =
           (process.env.LOCAL_LLM_MODEL || '').trim() || 'qwen2.5:7b-instruct';
         const effectiveTimeout = isLoopbackUrl(localEndpoint) ? 2000 : timeoutMs;
@@ -108,18 +109,15 @@ export function buildOpenSourceProviders(params: {
           };
         } catch (err) {
           const msg = err instanceof Error ? err.message : 'unreachable';
-          setCooldown(cdKey, 120_000, `skipped (${msg})`);
+          setCooldown(localCdKey, isLoopbackUrl(localEndpoint) ? 900_000 : 120_000, `skipped (${msg})`);
           throw err;
         }
       },
     },
     {
       label: 'Groq Open-Weight',
-      available: Boolean(groqKey),
+      available: Boolean(groqKey) && !getCooldown(groqCdKey),
       run: async () => {
-        const cdKey = `groq:${groqKey.slice(-6)}`;
-        const blocked = getCooldown(cdKey);
-        if (blocked) throw new Error(blocked);
         try {
           return await callGroqChat({
             systemPrompt: params.systemPrompt,
@@ -131,8 +129,8 @@ export function buildOpenSourceProviders(params: {
           });
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
-          if (/\b401\b|invalid api key/i.test(msg)) {
-            setCooldown(cdKey, 300_000, 'invalid GROQ_API_KEY (401)');
+          if (/\b401\b|\b403\b|invalid api key/i.test(msg)) {
+            setCooldown(groqCdKey, 1_800_000, 'invalid GROQ_API_KEY (401)');
           }
           throw err;
         }
@@ -140,11 +138,8 @@ export function buildOpenSourceProviders(params: {
     },
     {
       label: 'Mistral Open-Weight',
-      available: isMistralConfigured(),
+      available: isMistralConfigured() && !getCooldown(mistralCdKey),
       run: async () => {
-        const cdKey = `mistral:${mistralKey.slice(-6)}`;
-        const blocked = getCooldown(cdKey);
-        if (blocked) throw new Error(blocked);
         try {
           return await callMistralChat({
             systemPrompt: params.systemPrompt,
@@ -156,8 +151,8 @@ export function buildOpenSourceProviders(params: {
           });
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
-          if (/\b401\b|\b402\b|no active api budget/i.test(msg)) {
-            setCooldown(cdKey, 300_000, msg.slice(0, 80));
+          if (/\b401\b|\b402\b|\b403\b|no active api budget/i.test(msg)) {
+            setCooldown(mistralCdKey, 1_800_000, msg.slice(0, 80));
           }
           throw err;
         }
@@ -165,12 +160,8 @@ export function buildOpenSourceProviders(params: {
     },
     {
       label: 'Hugging Face Router',
-      available: Boolean(hfToken),
+      available: Boolean(hfToken) && !getCooldown(hfCdKey),
       run: async () => {
-        const cdKey = `hf:${hfToken.slice(-6)}`;
-        const blocked = getCooldown(cdKey);
-        if (blocked) throw new Error(blocked);
-
         const model =
           (process.env.HF_LLM_MODEL || '').trim() || 'Qwen/Qwen2.5-7B-Instruct';
         const res = await fetch('https://router.huggingface.co/v1/chat/completions', {
@@ -192,7 +183,7 @@ export function buildOpenSourceProviders(params: {
         });
         if (!res.ok) {
           if (res.status === 401 || res.status === 403) {
-            setCooldown(cdKey, 300_000, `invalid HF_TOKEN (${res.status})`);
+            setCooldown(hfCdKey, 1_800_000, `invalid HF_TOKEN (${res.status})`);
           }
           throw new Error(`HTTP ${res.status}`);
         }

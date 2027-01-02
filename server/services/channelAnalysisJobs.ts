@@ -533,12 +533,11 @@ async function callAiForViralMoments(params: {
       const msg = err instanceof Error ? err.message : String(err);
       const shortMsg = msg.replace(/\s+/g, ' ').slice(0, 120);
       providerErrors.push(`${provider.label}: ${shortMsg}`);
-      console.warn(`[channelAnalysisJobs] ${provider.label} failed: ${shortMsg}`);
     }
   }
 
-  console.warn(
-    `[channelAnalysisJobs] Remote open-source LLMs unavailable (${providerErrors.slice(0, 5).join('; ')}). Falling back to local open-source extractor.`
+  console.info(
+    `[channelAnalysisJobs] Using local open-source extractor (remote providers skipped: ${providerErrors.length > 0 ? providerErrors.slice(0, 5).join('; ') : 'none available'}).`
   );
   const local = buildLocalOpenSourceMoments({
     videoTitle: job.title,
@@ -895,6 +894,45 @@ export function updateMomentReviewStatus(
   job.updatedAt = new Date().toISOString();
   persistJobs();
   return moment;
+}
+
+export function linkMediaToChannelAnalysisJob(
+  jobId: string,
+  mediaId: string
+): ChannelAnalysisJob {
+  ensureLoaded();
+  const job = jobsMap.get(jobId);
+  if (!job) throw new Error('Analysis job not found.');
+
+  const store = getStore();
+  const media = store.media.find((m) => m.id === mediaId);
+  if (!media) {
+    throw new Error('Selected video was not found in My Video Library.');
+  }
+  if (!media.authorizedSource) {
+    throw new Error('Confirm authorization before linking this video file.');
+  }
+  const storedName = media.storedFilename ? path.basename(media.storedFilename) : '';
+  const inputPath = storedName ? path.join(UPLOADS_DIR, storedName) : '';
+  if (!inputPath || !fs.existsSync(inputPath)) {
+    throw new Error('The uploaded source video file is missing from server storage.');
+  }
+
+  job.linkedMediaId = media.id;
+  if (media.durationSec && media.durationSec > 0 && job.durationSec <= 0) {
+    job.durationSec = media.durationSec;
+    job.durationPrecision = 'exact';
+  }
+  // Clear prior "link an authorized video" errors so the user can render immediately
+  for (const m of job.moments) {
+    if (m.renderStatus === 'failed' && /link an authorized video|not found|missing/i.test(m.renderError || '')) {
+      m.renderStatus = 'idle';
+      m.renderError = undefined;
+    }
+  }
+  job.updatedAt = new Date().toISOString();
+  persistJobs();
+  return job;
 }
 
 export async function renderChannelMomentWithFfmpeg(

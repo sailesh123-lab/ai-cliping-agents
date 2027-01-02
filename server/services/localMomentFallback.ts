@@ -12,9 +12,10 @@ const STOP_WORDS = new Set([
   'bhai', 'nahi', 'kya', 'kaise', 'kyu', 'toh', 'bhi', 'ab', 'ek', 'kar', 'ho', 'hota',
 ]);
 
-const HOOK_WORDS = /\b(why|how|secret|never|always|stop|mistake|truth|crazy|best|worst|actually|literally|warning|listen|watch|imagine|biggest|most|nobody|everyone|shocking|hack|tip|step|reason|wtf|bro|bhai|ruko|dekho|sach)\b/i;
-const EMOTION_WORDS = /\b(love|hate|fear|scared|insane|amazing|wild|shocked|angry|happy|cry|laugh|funny|fail|win|clutch|heart|mind|blown|omg|wow|unbelievable|epic|crazy|sad|proud|panic|dead)\b/i;
-const STORY_WORDS = /\b(then|because|suddenly|finally|started|ended|remember|happened|story|turns out|after|before|first|second|third|when i|we tried|decided|realized|phir|lekin|isliye|tab)\b/i;
+const HOOK_WORDS = /\b(why|how|secret|never|always|stop|mistake|truth|crazy|best|worst|actually|literally|warning|listen|watch|imagine|biggest|most|nobody|everyone|shocking|hack|tip|step|reason|wtf|bro|bhai|ruko|dekho|sach|kasto|kina|kasari|suncha|hernu)\b/i;
+const EMOTION_WORDS = /\b(love|hate|fear|scared|insane|amazing|wild|shocked|angry|happy|cry|laugh|funny|fail|win|clutch|heart|mind|blown|omg|wow|unbelievable|epic|crazy|sad|proud|panic|dead|khushi|dukh|dar|maya|ramro)\b/i;
+const CURIOSITY_WORDS = /\b(surprise|unexpected|plot twist|turns out|nobody tells|hidden|revealed|wait until|believe|actually|secret|mystery|fact|shock|realized|revelation|aacharya|taha)\b/i;
+const STORY_WORDS = /\b(then|because|suddenly|finally|started|ended|remember|happened|story|turns out|after|before|first|second|third|when i|we tried|decided|realized|phir|lekin|isliye|tab|tespachi|tara)\b/i;
 
 function clamp(n: number): number {
   return Math.max(40, Math.min(96, Math.round(n)));
@@ -60,9 +61,13 @@ export interface LocalExtractedMoment {
   hook_score: number;
   emotion_score: number;
   information_score: number;
+  curiosity_score: number;
   storytelling_score: number;
   standalone_context: number;
+  visual_score: number;
+  audio_clarity_score: number;
   audience_relevance: number;
+  penalties: string[];
   monetization_suitability: 'advertiser_friendly' | 'needs_review' | 'limited_risk';
   copyright_risk: 'low' | 'medium' | 'high';
   duplicate_risk: 'low' | 'medium' | 'high';
@@ -80,6 +85,7 @@ export function buildLocalOpenSourceMoments(params: {
   segments: TranscriptSegment[];
   scenes: SceneBoundary[];
   visionInsights: KeyframeInsight[];
+  audioClarityScore?: number;
 }): { moments: LocalExtractedMoment[]; modelUsed: string } {
   const safeDur = Math.max(8, params.durationSec || params.targetSec || 30);
   const clipCount = Math.max(1, Math.min(8, params.clipCount));
@@ -94,11 +100,17 @@ export function buildLocalOpenSourceMoments(params: {
       hookScore: number;
       emotionScore: number;
       infoScore: number;
+      curiosityScore: number;
       storyScore: number;
       contextScore: number;
+      visualScore: number;
+      audioScore: number;
       relevanceScore: number;
+      penalties: string[];
       total: number;
     }> = [];
+
+    const baseAudioScore = clamp(params.audioClarityScore ?? 76);
 
     for (let i = 0; i < params.segments.length; i++) {
       const start = Math.max(0, params.segments[i].start);
@@ -122,28 +134,49 @@ export function buildLocalOpenSourceMoments(params: {
       const questionHits = (opening.match(/\?/g) || []).length;
       const exclHits = (sliceText.match(/!/g) || []).length;
       const hookHits = (opening.match(HOOK_WORDS) || []).length;
+      const curiosityHits = (sliceText.match(CURIOSITY_WORDS) || []).length;
       const numHits = (sliceText.match(/\b\d+\b/g) || []).length;
       const emotionHits = (sliceText.match(EMOTION_WORDS) || []).length;
       const storyHits = (sliceText.match(STORY_WORDS) || []).length;
       const uniqueWords = new Set(extractTopKeywords(sliceText, 20)).size;
       const kwOverlap = titleKeywords.filter((k) => sliceText.toLowerCase().includes(k)).length;
-      const endsClean = /[.!?]$/.test(sliceText.trim());
-      const startsClean = i === 0 || /[.!?]$/.test(params.segments[i - 1].text.trim());
+      const endsClean = /[.!?।]$/.test(sliceText.trim());
+      const startsClean = i === 0 || /[.!?।]$/.test(params.segments[i - 1].text.trim());
+      const sceneHits = params.scenes.filter((s) => s.timeSec >= start && s.timeSec <= end).length;
+      const hasVision = params.visionInsights.some((v) => v.timeSec >= start - 1 && v.timeSec <= end + 1);
+
+      const penalties: string[] = [];
+      let penaltyPts = 0;
+      if (!startsClean) {
+        penalties.push('weak_opening');
+        penaltyPts += 4;
+      }
+      if (!endsClean) {
+        penalties.push('incomplete_ending');
+        penaltyPts += 5;
+      }
+      if (baseAudioScore < 50) {
+        penalties.push('poor_audio');
+        penaltyPts += 6;
+      }
 
       const hookScore = clamp(62 + hookHits * 10 + questionHits * 10 + numHits * 4 + (exclHits > 0 ? 5 : 0));
       const emotionScore = clamp(58 + emotionHits * 9 + exclHits * 6);
       const infoScore = clamp(58 + Math.min(24, uniqueWords * 2) + numHits * 5);
+      const curiosityScore = clamp(58 + curiosityHits * 11 + questionHits * 8 + storyHits * 4);
       const storyScore = clamp(60 + storyHits * 9 + (span >= 18 && span <= 55 ? 8 : 0));
       const contextScore = clamp(64 + (startsClean ? 12 : 0) + (endsClean ? 12 : 0));
+      const visualScore = clamp(60 + Math.min(20, sceneHits * 6) + (hasVision ? 8 : 0));
       const relevanceScore = clamp(64 + kwOverlap * 8 + (span <= 60 ? 6 : 0));
-      const total = Math.round(
+      const rawTotal =
         hookScore * 0.25 +
-          emotionScore * 0.2 +
-          infoScore * 0.2 +
-          storyScore * 0.15 +
-          contextScore * 0.1 +
-          relevanceScore * 0.1
-      );
+        emotionScore * 0.2 +
+        infoScore * 0.15 +
+        curiosityScore * 0.15 +
+        contextScore * 0.1 +
+        visualScore * 0.1 +
+        baseAudioScore * 0.05;
+      const total = Math.max(0, Math.min(100, Math.round(rawTotal - penaltyPts)));
 
       scored.push({
         start: Number(start.toFixed(1)),
@@ -152,9 +185,13 @@ export function buildLocalOpenSourceMoments(params: {
         hookScore,
         emotionScore,
         infoScore,
+        curiosityScore,
         storyScore,
         contextScore,
+        visualScore,
+        audioScore: baseAudioScore,
         relevanceScore,
+        penalties,
         total,
       });
     }
@@ -177,7 +214,7 @@ export function buildLocalOpenSourceMoments(params: {
         const kws = extractTopKeywords(c.text, 5);
         const topKw = kws[0] ? kws[0][0].toUpperCase() + kws[0].slice(1) : 'Key Moment';
         const hook = cleanHookSnippet(c.text);
-        const sentences = c.text.split(/(?<=[.!?])\s+/).filter((s) => s.trim().length > 10);
+        const sentences = c.text.split(/(?<=[.!?।])\s+/).filter((s) => s.trim().length > 10);
         const altHooks = [
           hook,
           sentences[1] ? cleanHookSnippet(sentences[1]) : `Watch this moment at ${Math.floor(c.start)}s`,
@@ -202,15 +239,19 @@ export function buildLocalOpenSourceMoments(params: {
           hook_score: c.hookScore,
           emotion_score: c.emotionScore,
           information_score: c.infoScore,
+          curiosity_score: c.curiosityScore,
           storytelling_score: c.storyScore,
           standalone_context: c.contextScore,
+          visual_score: c.visualScore,
+          audio_clarity_score: c.audioScore,
           audience_relevance: c.relevanceScore,
+          penalties: c.penalties,
           monetization_suitability: 'needs_review',
           copyright_risk: 'low',
           duplicate_risk: 'low',
           originality_note:
-            'Extracted locally via open-source NLP heuristics using verbatim transcript text (remote open-weight LLMs were temporarily rate-limited or unconfigured).',
-          reason: `Strong opening signals, ${Math.round(c.end - c.start)}s complete sentence window, and top topic density (${kws.slice(0, 3).join(', ') || 'key dialogue'}).`,
+            'Estimated engagement-potential score computed locally using verbatim transcript NLP & FFmpeg signals (remote open-weight LLMs were busy or unconfigured).',
+          reason: `Strong opening signals, ${Math.round(c.end - c.start)}s speech window, and top topic density (${kws.slice(0, 3).join(', ') || 'key dialogue'}).`,
         };
       });
       return { moments, modelUsed: 'local-open-nlp-extractor' };
@@ -282,14 +323,18 @@ export function buildLocalOpenSourceMoments(params: {
       hook_score: clamp(62 + pacingBonus),
       emotion_score: clamp(60 + (nearbyVision ? 6 : 0)),
       information_score: clamp(58 + pacingBonus),
+      curiosity_score: clamp(60 + Math.min(14, w.cuts * 4)),
       storytelling_score: clamp(62 + Math.min(14, w.cuts * 4)),
       standalone_context: clamp(70),
+      visual_score: clamp(64 + pacingBonus + (nearbyVision ? 6 : 0)),
+      audio_clarity_score: clamp(params.audioClarityScore ?? 72),
       audience_relevance: clamp(66),
+      penalties: ['no_transcript_visual_only'],
       monetization_suitability: 'needs_review',
       copyright_risk: 'low',
       duplicate_risk: 'low',
       originality_note:
-        'Segmented locally from real FFmpeg scene cuts and signalstats (remote open-weight LLMs were temporarily busy or unconfigured). Edit title/hook or add a free Groq/HF/Ollama key for AI-written copy.',
+        'Segmented locally from real FFmpeg scene cuts and signalstats (remote open-weight LLMs were busy or unconfigured). Edit title/hook or enable Whisper for speech-based scoring.',
       reason: `Anchored to ${w.cuts} real FFmpeg scene transition${w.cuts === 1 ? '' : 's'} inside ${Math.floor(w.start)}s–${Math.floor(w.end)}s.`,
     };
   });

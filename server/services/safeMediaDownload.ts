@@ -45,7 +45,7 @@ function isPrivateIpAddress(ip: string): boolean {
 function isRestrictedPlatformUrl(url: URL): string | null {
   const host = url.hostname.toLowerCase();
   if (isValidYouTubeUrl(url.toString())) {
-    return 'YouTube watch/channel URLs cannot be downloaded directly as MP4 files due to platform terms. Upload your own MP4 file or switch to the "Channel Analyzer" tab for authorized metadata & hook analysis.';
+    return 'YouTube watch/channel URLs cannot be downloaded directly due to platform terms. For your own video, export it from YouTube Studio → Content → Download and upload the MP4, or paste a direct .mp4/.mov/.webm/.mkv/.avi link.';
   }
   if (host.includes('tiktok.com') || host.includes('instagram.com') || host.includes('netflix.com') || host.includes('vimeo.com')) {
     return 'This video platform URL is not directly downloadable due to access restrictions. Please upload an authorized MP4/MOV file instead.';
@@ -133,9 +133,9 @@ export async function downloadDirectPublicVideoUrl(rawUrl: string): Promise<Down
 
   const contentType = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
   const pathLower = currentUrl.pathname.toLowerCase();
-  const hasVideoExt = ['.mp4', '.mov', '.webm', '.mkv'].some((ext) => pathLower.endsWith(ext));
+  const hasVideoExt = ['.mp4', '.mov', '.webm', '.mkv', '.avi'].some((ext) => pathLower.endsWith(ext));
   if (contentType && !ALLOWED_VIDEO_MIMES.some((m) => contentType.startsWith(m.split(';')[0])) && !hasVideoExt) {
-    throw new Error(`URL returned "${contentType}" instead of a direct video file (MP4/MOV/WebM).`);
+    throw new Error(`URL returned "${contentType}" instead of a direct video file (MP4/MOV/WebM/MKV/AVI).`);
   }
 
   const contentLen = Number(res.headers.get('content-length') || 0);
@@ -149,6 +149,8 @@ export async function downloadDirectPublicVideoUrl(rawUrl: string): Promise<Down
     ? '.webm'
     : pathLower.endsWith('.mkv')
     ? '.mkv'
+    : pathLower.endsWith('.avi')
+    ? '.avi'
     : '.mp4';
   const storedFilename = `${newId('urlvid')}${ext}`;
   const fullPath = path.join(UPLOADS_DIR, storedFilename);

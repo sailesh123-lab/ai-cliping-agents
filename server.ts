@@ -23,6 +23,7 @@ import { appAuthRouter } from './server/routes/appAuthRoutes.ts';
 import { hookTimelineRouter } from './server/routes/hookTimelineRoutes.ts';
 import { channelAgentRouter } from './server/routes/channelAgentRoutes.ts';
 import { smartClipRouter } from './server/routes/smartClipRoutes.ts';
+import { aiClipsRouter } from './server/routes/aiClipsRoutes.ts';
 import { analyticsRouter } from './server/routes/analyticsRoutes.ts';
 import { buildRobotsTxt, buildSitemapXml, injectSeoIntoHtml } from './server/seo/injectSeo.ts';
 import { pipelineRouter } from './server/routes/pipelineRoutes.ts';
@@ -56,6 +57,7 @@ import {
   testYouTubeConnection,
 } from './server/services/youtube.ts';
 import { autoProduceBestClips } from './server/services/autoProduce.ts';
+import { downloadDirectPublicVideoUrl } from './server/services/safeMediaDownload.ts';
 import { sendVideoToTelegramPhone, testTelegramConnection } from './server/services/telegram.ts';
 import {
   generateYouTubeMetadata,
@@ -667,6 +669,77 @@ app.post('/api/media/upload', (req, res) => {
     saveStore(store);
     res.status(201).json(record);
   });
+});
+
+app.post('/api/media/import-url', async (req, res) => {
+  const schema = z.object({
+    url: z.string().trim().min(8, 'Enter a direct public video URL (https://...).').max(1500),
+    authorizedSource: z.boolean(),
+    ownershipNote: z.string().max(300).optional().default(''),
+    sourceVideoId: z.string().trim().max(120).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Provide a valid direct video URL.' });
+    return;
+  }
+  if (!parsed.data.authorizedSource) {
+    res.status(400).json({ error: 'Confirm you own or have permission to process this video.' });
+    return;
+  }
+  try {
+    const dl = await downloadDirectPublicVideoUrl(parsed.data.url);
+    const mediaId = newId('media');
+    let thumbnailUrl: string | undefined;
+    if (FFMPEG_AVAILABLE) {
+      try {
+        const atSec = dl.durationSec > 4 ? Math.min(3, dl.durationSec * 0.15) : 0.5;
+        thumbnailUrl = await extractThumbnail(dl.fullPath, mediaId, atSec);
+      } catch (err) {
+        console.warn('Thumbnail extraction failed on URL import:', err);
+      }
+    }
+
+    const store = getStore();
+    const sourceVideoId = parsed.data.sourceVideoId?.trim() || undefined;
+    const record: UploadedMedia = {
+      id: mediaId,
+      projectId: store.projects[0]?.id,
+      sourceVideoId,
+      filename: dl.displayFilename,
+      storedFilename: dl.storedFilename,
+      mimeType: dl.mimeType,
+      fileSizeBytes: dl.fileSizeBytes,
+      durationSec: dl.durationSec,
+      width: dl.width,
+      height: dl.height,
+      fps: dl.fps,
+      hasAudio: dl.hasAudio,
+      authorizedSource: true,
+      ownershipNote: (parsed.data.ownershipNote || 'User confirmed authorized direct video URL import.').slice(0, 300),
+      thumbnailUrl,
+      sourceType: 'upload',
+      status: 'ready',
+      createdAt: new Date().toISOString(),
+    };
+
+    store.media.unshift(record);
+    if (sourceVideoId) {
+      const ref = store.discoveredVideos.find((v) => v.id === sourceVideoId || v.videoId === sourceVideoId);
+      if (ref) {
+        ref.permissionStatus = 'authorized_upload';
+        ref.inLibrary = true;
+        ref.linkedMediaId = mediaId;
+      }
+    }
+    store.media = store.media.slice(0, 150);
+    saveStore(store);
+    res.status(201).json(record);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Failed to import direct video URL.',
+    });
+  }
 });
 
 app.post('/api/media/transcript', (req, res) => {
@@ -2627,6 +2700,7 @@ app.use('/api', pipelineRouter);
 app.use('/api', hookTimelineRouter);
 app.use('/api/channel-agent', channelAgentRouter);
 app.use('/api/smart-clip', smartClipRouter);
+app.use('/api/ai-clips', aiClipsRouter);
 app.use('/api/analytics', analyticsRouter);
 app.use('/api/auth', appAuthRouter);
 app.use('/api/user', userPrefsRouter);

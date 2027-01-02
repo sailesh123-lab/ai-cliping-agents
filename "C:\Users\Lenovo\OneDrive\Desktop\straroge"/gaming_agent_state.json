@@ -10,6 +10,17 @@
   ],
   "channels": [
     {
+      "id": "ch-a923496d",
+      "channelId": "UC4QobU6STFB0P71PMvOGN5A",
+      "channelTitle": "jawed",
+      "channelUrl": "https://www.youtube.com/@jawed",
+      "language": "auto",
+      "gameFocus": "Discovered Channel",
+      "source": "youtube_api",
+      "notes": "",
+      "createdAt": "2027-01-02T09:54:32.493Z"
+    },
+    {
       "id": "ch-f330d59a",
       "channelId": "UCAuUUnT6oDeKwE6v1NGQxug",
       "channelTitle": "TED",
@@ -55,6 +66,25 @@
     }
   ],
   "discoveredVideos": [
+    {
+      "id": "ytv-75c334c7",
+      "videoId": "jNQXAC9IVRw",
+      "youtubeUrl": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+      "title": "Me at the zoo",
+      "channelName": "jawed",
+      "channelId": "",
+      "thumbnailUrl": "https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg",
+      "description": "Microplastics are accumulating in human brains at an alarming rate\nhttps://www.youtube.com/watch?v=0PT5c1z3LL8\n\n“Nanoplastics and Human Health” with Matthew J Campen, PhD, MSPH\nhttps://www.youtube.com/watch?v=RRBN_4L09Mg\n\n00:00 Intro\n00:05 The cool thing\n00:17 End",
+      "publishedAt": "2005-04-24",
+      "durationText": "0:19",
+      "language": "auto",
+      "category": "YouTube",
+      "discoverySource": "youtube_api",
+      "permissionStatus": "permission_required",
+      "inLibrary": false,
+      "notes": "",
+      "createdAt": "2027-01-02T09:52:55.723Z"
+    },
     {
       "id": "ytv-ca510308",
       "videoId": "Wm_ty0r23iU",
@@ -476,10 +506,69 @@
       "createdAt": "2026-12-24T06:55:13.037Z"
     }
   ],
-  "media": [],
+  "media": [
+    {
+      "id": "med-00224094",
+      "filename": "smoke_3scene_36s.mp4",
+      "storedFilename": "svid-9a9b2900.mp4",
+      "mimeType": "video/mp4",
+      "fileSizeBytes": 353032,
+      "durationSec": 36,
+      "width": 640,
+      "height": 360,
+      "fps": 25,
+      "hasAudio": true,
+      "authorizedSource": true,
+      "ownershipNote": "Uploaded via Quick Clip Studio",
+      "thumbnailUrl": "/api/files/thumbs/med-00224094.jpg",
+      "sourceType": "upload",
+      "status": "ready",
+      "createdAt": "2027-01-02T10:14:58.986Z"
+    }
+  ],
   "transcripts": [],
   "candidates": [],
   "exportedClips": [
+    {
+      "id": "sclip-aaec0490",
+      "candidateId": "svm-5e3f8f70",
+      "mediaId": "med-00224094",
+      "title": "Visual Journey: Warmth to Cool Blue",
+      "filename": "sclip-aaec0490_9x16.mp4",
+      "downloadUrl": "/api/files/exports/sclip-aaec0490_9x16.mp4?download=1",
+      "startSec": 0,
+      "endSec": 34.5,
+      "durationSec": 34.5,
+      "width": 1080,
+      "height": 1920,
+      "aspectRatio": "9:16",
+      "subtitleStyle": "bold",
+      "textOverlay": "WATCH THIS HOOK",
+      "fileSizeBytes": 482754,
+      "renderedWith": "ffmpeg",
+      "status": "completed",
+      "createdAt": "2027-01-02T10:15:55.198Z"
+    },
+    {
+      "id": "sclip-f2ca18d9",
+      "candidateId": "svm-5e3f8f70",
+      "mediaId": "med-00224094",
+      "title": "Visual Journey: Warmth to Cool Blue",
+      "filename": "sclip-f2ca18d9_9x16.mp4",
+      "downloadUrl": "/api/files/exports/sclip-f2ca18d9_9x16.mp4?download=1",
+      "startSec": 0,
+      "endSec": 34.5,
+      "durationSec": 34.5,
+      "width": 1080,
+      "height": 1920,
+      "aspectRatio": "9:16",
+      "subtitleStyle": "bold",
+      "textOverlay": "",
+      "fileSizeBytes": 468377,
+      "renderedWith": "ffmpeg",
+      "status": "completed",
+      "createdAt": "2027-01-02T10:15:33.601Z"
+    },
     {
       "id": "tedit-71694331",
       "candidateId": "scj-a9754d9a",

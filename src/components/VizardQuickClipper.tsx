@@ -39,7 +39,7 @@ import { EditedTimelineStudio, type EditedVideoData, type TimelinePlanData } fro
 
 type DurationPreset = 'auto' | '15-30' | '30-45' | '45-60' | '60-90';
 type AspectRatio = '9:16' | '1:1' | '16:9';
-type LanguageMode = 'auto' | 'english' | 'hindi' | 'hinglish';
+type LanguageMode = 'auto' | 'english' | 'hindi' | 'hinglish' | 'nepali';
 type FramingMode = 'fit_blur' | 'smart_crop';
 type CaptionStyle = 'bold' | 'clean' | 'highlighted' | 'gaming' | 'minimal';
 type MonetizationStatus = 'advertiser_friendly' | 'needs_review' | 'limited_risk';
@@ -51,6 +51,7 @@ type JobStatus =
   | 'detecting_scenes'
   | 'analyzing_vision'
   | 'detecting_moments'
+  | 'rendering_clips'
   | 'completed'
   | 'failed';
 
@@ -58,9 +59,12 @@ interface ScoreBreakdown {
   hookStrength: number;
   emotionalEngagement: number;
   informationValue: number;
-  storytelling: number;
+  curiositySurprise: number;
   standaloneContext: number;
-  audienceRelevance: number;
+  visualEngagement: number;
+  audioClarity: number;
+  storytelling?: number;
+  audienceRelevance?: number;
 }
 
 interface SmartMoment {
@@ -82,6 +86,7 @@ interface SmartMoment {
   suggestedPlatform: 'YouTube Shorts' | 'Instagram Reels' | 'TikTok' | 'YouTube Long-Form';
   viralScore: number;
   scoreBreakdown: ScoreBreakdown;
+  penaltiesApplied?: string[];
   monetizationSuitability: MonetizationStatus;
   copyrightRisk: 'low' | 'medium' | 'high';
   originalityNote: string;
@@ -157,13 +162,64 @@ interface SmartClipJob {
   visionMode: 'keyframe_sampling' | 'skipped';
   agentModelUsed: string | null;
   moments: SmartMoment[];
+  autoRenderClips?: boolean;
+  clipsRenderedCount?: number;
+  clipsTargetCount?: number;
   autoGenerateEditedVideo?: boolean;
   timelinePlan?: TimelinePlanData;
   editedVideoStatus?: 'idle' | 'rendering' | 'completed' | 'failed';
   editedVideoError?: string;
   editedVideo?: EditedVideoData;
+  supabaseSynced?: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+interface YtDiscoveredVideo {
+  id: string;
+  videoId?: string;
+  youtubeUrl: string;
+  title: string;
+  channelName: string;
+  thumbnailUrl?: string;
+  durationSec?: number;
+  durationText?: string;
+  eligible: boolean;
+  unavailableReason?: string;
+}
+
+interface YtHookMoment {
+  id: string;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  hook: string;
+  title: string;
+  reason: string;
+  viralScore: number;
+  monetizationSuitability: MonetizationStatus;
+}
+
+interface YtInlineJob {
+  id: string;
+  title: string;
+  videoUrl: string;
+  thumbnailUrl?: string;
+  durationSec: number;
+  status: string;
+  progress: number;
+  stageMessage: string;
+  modelUsed?: string;
+  transcriptSource?: string;
+  error?: string;
+  moments: YtHookMoment[];
+}
+
+function isYouTubeUrl(raw: string): boolean {
+  const s = raw.trim().toLowerCase();
+  if (!s) return false;
+  if (s.startsWith('@') && s.length > 2) return true;
+  return /(^https?:\/\/)?(www\.|m\.)?(youtube\.com|youtu\.be)\//i.test(s);
 }
 
 interface EditDraft {
@@ -192,6 +248,7 @@ const ACTIVE_STATUSES: JobStatus[] = [
   'detecting_scenes',
   'analyzing_vision',
   'detecting_moments',
+  'rendering_clips',
 ];
 
 const PIPELINE_STEPS: Array<{ key: JobStatus; label: string }> = [
@@ -200,15 +257,17 @@ const PIPELINE_STEPS: Array<{ key: JobStatus; label: string }> = [
   { key: 'detecting_scenes', label: 'Scenes' },
   { key: 'analyzing_vision', label: 'Vision' },
   { key: 'detecting_moments', label: 'Ranking' },
+  { key: 'rendering_clips', label: 'Clips' },
 ];
 
 const SCORE_METRICS: Array<{ key: keyof ScoreBreakdown; label: string; weight: string }> = [
   { key: 'hookStrength', label: 'Hook', weight: '25%' },
   { key: 'emotionalEngagement', label: 'Emotion', weight: '20%' },
-  { key: 'informationValue', label: 'Info', weight: '20%' },
-  { key: 'storytelling', label: 'Story', weight: '15%' },
+  { key: 'informationValue', label: 'Info', weight: '15%' },
+  { key: 'curiositySurprise', label: 'Curiosity', weight: '15%' },
   { key: 'standaloneContext', label: 'Context', weight: '10%' },
-  { key: 'audienceRelevance', label: 'Relevance', weight: '10%' },
+  { key: 'visualEngagement', label: 'Visual', weight: '10%' },
+  { key: 'audioClarity', label: 'Audio', weight: '5%' },
 ];
 
 function isJobActive(status: JobStatus): boolean {
@@ -276,6 +335,7 @@ export function VizardQuickClipper() {
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('9:16');
   const [language, setLanguage] = useState<LanguageMode>('auto');
   const [clipCount, setClipCount] = useState(5);
+  const [autoRenderClips, setAutoRenderClips] = useState(true);
   const [autoEditTimeline, setAutoEditTimeline] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
@@ -284,6 +344,12 @@ export function VizardQuickClipper() {
   const [jobs, setJobs] = useState<SmartClipJob[]>([]);
   const [loadingJobs, setLoadingJobs] = useState(true);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
+
+  // Seamless inline YouTube authorized analyzer state (avoids dead-end error on YT links!)
+  const [ytNotice, setYtNotice] = useState('');
+  const [ytVideos, setYtVideos] = useState<YtDiscoveredVideo[]>([]);
+  const [ytActiveJob, setYtActiveJob] = useState<YtInlineJob | null>(null);
+  const [ytAnalyzingId, setYtAnalyzingId] = useState<string | null>(null);
 
   // Details & editing state
   const [showInsights, setShowInsights] = useState(false);
@@ -334,6 +400,63 @@ export function VizardQuickClipper() {
     return () => window.clearInterval(timer);
   }, [hasRunningJob, fetchJobs]);
 
+  // Poll active inline YouTube authorized analysis job
+  useEffect(() => {
+    if (!ytActiveJob) return;
+    if (
+      ytActiveJob.status === 'ready_for_review' ||
+      ytActiveJob.status === 'completed' ||
+      ytActiveJob.status === 'failed'
+    ) {
+      return;
+    }
+    const t = window.setInterval(async () => {
+      try {
+        const res = await fetch(`/api/channel-agent/jobs/${encodeURIComponent(ytActiveJob.id)}`);
+        if (!res.ok) return;
+        const data = (await res.json()) as { job?: YtInlineJob };
+        if (data.job) setYtActiveJob(data.job);
+      } catch {
+        // ignore transient poll error
+      }
+    }, 1800);
+    return () => window.clearInterval(t);
+  }, [ytActiveJob]);
+
+  const startInlineYtAnalysis = async (v: YtDiscoveredVideo) => {
+    setYtAnalyzingId(v.id);
+    setSubmitError('');
+    try {
+      const safePreset = durationPreset === 'auto' ? '30-45' : durationPreset;
+      const res = await fetch('/api/channel-agent/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId,
+          videoId: v.videoId || v.id,
+          videoUrl: v.youtubeUrl,
+          title: v.title,
+          channelName: v.channelName,
+          thumbnailUrl: v.thumbnailUrl || '',
+          durationSec: v.durationSec || 0,
+          durationPreset: safePreset,
+          language,
+          clipCount,
+        }),
+      });
+      const data = (await res.json()) as { job?: YtInlineJob; error?: string };
+      if (!res.ok || !data.job) throw new Error(data.error || 'Could not start authorized YouTube hook analysis.');
+      setYtActiveJob(data.job);
+      toast('Analyzing authorized YouTube metadata & hooks…', 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'YouTube hook analysis failed.';
+      setSubmitError(msg);
+      toast(msg, 'error');
+    } finally {
+      setYtAnalyzingId(null);
+    }
+  };
+
   const handleFilePick = (file: File | null) => {
     setSubmitError('');
     if (!file) {
@@ -367,22 +490,59 @@ export function VizardQuickClipper() {
         form.append('aspectRatio', aspectRatio);
         form.append('language', language);
         form.append('clipCount', String(clipCount));
+        form.append('autoRenderClips', String(autoRenderClips));
         form.append('autoGenerateEditedVideo', String(autoEditTimeline));
         res = await fetch('/api/smart-clip/upload', { method: 'POST', body: form });
       } else if (sourceMode === 'url') {
-        if (!videoUrl.trim()) {
-          throw new Error('Paste a direct public https:// MP4 video URL.');
+        const trimmedUrl = videoUrl.trim();
+        if (!trimmedUrl) {
+          throw new Error('Paste a direct public https:// MP4 URL or a YouTube video/channel link.');
         }
+        // Automatically route YouTube URLs to our authorized discovery & hook analysis flow (no dead-end error!)
+        if (isYouTubeUrl(trimmedUrl)) {
+          setYtNotice(
+            'YouTube links cannot be auto-downloaded as MP4 files due to platform terms. Showing authorized video discovery & hook analysis right here — upload your own MP4 file anytime to render the edited timeline MP4.'
+          );
+          setYtActiveJob(null);
+          const discRes = await fetch('/api/channel-agent/discover', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ url: trimmedUrl, maxResults: 8 }),
+          });
+          const discData = (await discRes.json()) as {
+            sourceType?: string;
+            videos?: YtDiscoveredVideo[];
+            error?: string;
+          };
+          if (!discRes.ok) {
+            throw new Error(discData.error || 'Could not load authorized metadata for that YouTube link.');
+          }
+          const found = (discData.videos || []).filter((x) => x.eligible !== false);
+          setYtVideos(found);
+          setVideoUrl('');
+          if (discData.sourceType === 'video' && found[0]) {
+            await startInlineYtAnalysis(found[0]);
+          } else if (found.length > 0) {
+            toast(`Found ${found.length} YouTube video${found.length === 1 ? '' : 's'} — tap Analyze Hooks on any video.`, 'success');
+          } else {
+            throw new Error('No eligible public videos were found for that YouTube URL.');
+          }
+          return;
+        }
+        setYtNotice('');
+        setYtVideos([]);
+        setYtActiveJob(null);
         res = await fetch('/api/smart-clip/from-url', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            url: videoUrl.trim(),
+            url: trimmedUrl,
             userId,
             durationPreset,
             aspectRatio,
             language,
             clipCount,
+            autoRenderClips,
             autoGenerateEditedVideo: autoEditTimeline,
           }),
         });
@@ -400,6 +560,7 @@ export function VizardQuickClipper() {
             aspectRatio,
             language,
             clipCount,
+            autoRenderClips,
             autoGenerateEditedVideo: autoEditTimeline,
           }),
         });
@@ -726,15 +887,15 @@ export function VizardQuickClipper() {
             <div className="relative">
               <Link2 className="w-4 h-4 text-[var(--app-text-subtle)] absolute left-4 top-1/2 -translate-y-1/2" />
               <input
-                type="url"
+                type="text"
                 value={videoUrl}
                 onChange={(e) => setVideoUrl(e.target.value)}
-                placeholder="https://example.com/your-public-video.mp4"
+                placeholder="https://example.com/video.mp4  OR  YouTube video / @channel link"
                 className="w-full min-h-[50px] pl-11 pr-4 rounded-2xl bg-[var(--app-elevated)] border border-[var(--app-border)] focus:border-[var(--app-accent)] focus:outline-none text-[14px] text-[var(--app-text)] placeholder:text-[var(--app-text-subtle)]"
               />
             </div>
             <p className="text-[12px] text-[var(--app-text-muted)] px-1">
-              Supports direct publicly accessible MP4/MOV/WebM URLs (SSRF-protected). YouTube watch or channel links cannot be auto-downloaded — use Upload for authorized files or switch to the <strong>Channel Analyzer</strong> tab.
+              <strong>Direct MP4/MOV URLs</strong> download &amp; render a full edited MP4 automatically. <strong>YouTube links</strong> run authorized metadata &amp; hook discovery right here (attach your MP4 afterward to export video).
             </p>
           </div>
         )}
@@ -804,6 +965,7 @@ export function VizardQuickClipper() {
                 <option value="english">English</option>
                 <option value="hindi">Hindi</option>
                 <option value="hinglish">Hinglish</option>
+                <option value="nepali">Nepali</option>
               </select>
             </label>
 
@@ -835,24 +997,37 @@ export function VizardQuickClipper() {
             ) : (
               <>
                 <Wand2 className="w-4 h-4" />
-                <span>{autoEditTimeline ? 'Analyze & Auto-Edit Video' : 'Get Clips in 1 Click'}</span>
+                <span>Generate Viral Clips</span>
               </>
             )}
           </button>
         </div>
 
-        <label className="inline-flex items-center gap-2 text-[12.5px] text-[var(--app-text-muted)] cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={autoEditTimeline}
-            onChange={(e) => setAutoEditTimeline(e.target.checked)}
-            className="accent-[var(--app-accent)] w-4 h-4"
-          />
-          <span>
-            <strong className="text-[var(--app-text)]">Auto-generate 1 fully edited timeline video</strong>{' '}
-            (stitches top moments with transitions, color look, hook banner &amp; burned captions)
-          </span>
-        </label>
+        <div className="flex flex-col sm:flex-row sm:flex-wrap gap-3">
+          <label className="inline-flex items-center gap-2 text-[12.5px] text-[var(--app-text-muted)] cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={autoRenderClips}
+              onChange={(e) => setAutoRenderClips(e.target.checked)}
+              className="accent-[var(--app-accent)] w-4 h-4"
+            />
+            <span>
+              <strong className="text-[var(--app-text)]">Auto-render top 9:16 MP4 clips</strong>{' '}
+              (blurred background protects faces + burned captions)
+            </span>
+          </label>
+          <label className="inline-flex items-center gap-2 text-[12.5px] text-[var(--app-text-muted)] cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={autoEditTimeline}
+              onChange={(e) => setAutoEditTimeline(e.target.checked)}
+              className="accent-[var(--app-accent)] w-4 h-4"
+            />
+            <span>
+              <strong className="text-[var(--app-text)]">Also build 1 stitched timeline reel</strong>
+            </span>
+          </label>
+        </div>
 
         {submitError && (
           <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-[13px] text-rose-600 dark:text-rose-300 flex items-start gap-2.5">
@@ -861,6 +1036,159 @@ export function VizardQuickClipper() {
           </div>
         )}
       </form>
+
+      {/* Inline Authorized YouTube Discovery & Hook Analysis Result (when a YouTube URL is pasted) */}
+      {(ytNotice || ytVideos.length > 0 || ytActiveJob) && (
+        <section className="glass-card rounded-2xl p-5 space-y-4 border border-[var(--app-accent)]/30">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-[var(--app-accent)]" />
+                <h3 className="font-[var(--font-display)] text-[16px] font-bold text-[var(--app-text)]">
+                  Authorized YouTube Analysis
+                </h3>
+              </div>
+              {ytNotice && (
+                <p className="text-[12.5px] text-[var(--app-text-muted)] max-w-2xl">{ytNotice}</p>
+              )}
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setSourceMode('upload');
+                  window.setTimeout(() => fileInputRef.current?.click(), 50);
+                }}
+                className="min-h-[38px] px-3.5 rounded-xl text-[12.5px] font-semibold flex items-center gap-1.5 cursor-pointer"
+                style={{ background: 'var(--app-accent)', color: 'var(--app-accent-fg)' }}
+              >
+                <Upload className="w-3.5 h-3.5" /> Upload MP4 to Render Video
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setYtNotice('');
+                  setYtVideos([]);
+                  setYtActiveJob(null);
+                }}
+                className="min-h-[38px] min-w-[38px] rounded-xl border border-[var(--app-border)] text-[var(--app-text-muted)] hover:text-[var(--app-text)] flex items-center justify-center cursor-pointer"
+                title="Close YouTube results"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {ytActiveJob && (
+            <div className="rounded-xl bg-[var(--app-elevated)] border border-[var(--app-border)] p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-3 min-w-0">
+                  {ytActiveJob.thumbnailUrl && (
+                    <img
+                      src={ytActiveJob.thumbnailUrl}
+                      alt=""
+                      className="w-20 h-12 rounded-lg object-cover shrink-0"
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-[14px] font-semibold text-[var(--app-text)] truncate">
+                      {ytActiveJob.title}
+                    </div>
+                    <div className="text-[12px] text-[var(--app-text-muted)] flex items-center gap-2">
+                      {ytActiveJob.status !== 'ready_for_review' &&
+                        ytActiveJob.status !== 'completed' &&
+                        ytActiveJob.status !== 'failed' && (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--app-accent)]" />
+                        )}
+                      <span>
+                        {ytActiveJob.stageMessage ||
+                          (ytActiveJob.status === 'ready_for_review' ? 'Hooks ready for review' : ytActiveJob.status)}
+                      </span>
+                      {ytActiveJob.modelUsed && (
+                        <span className="text-[11px] opacity-75">· {ytActiveJob.modelUsed}</span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <span className="num-tab text-[12px] font-semibold text-[var(--app-text-muted)] shrink-0">
+                  {ytActiveJob.progress}%
+                </span>
+              </div>
+
+              {ytActiveJob.error && (
+                <div className="text-[12.5px] text-rose-600 dark:text-rose-400">{ytActiveJob.error}</div>
+              )}
+
+              {ytActiveJob.moments?.length > 0 && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                  {ytActiveJob.moments.map((m, idx) => (
+                    <div
+                      key={m.id}
+                      className="rounded-xl bg-[var(--app-surface)] border border-[var(--app-border)] p-3.5 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="num-tab text-[11.5px] font-mono text-[var(--app-text-muted)]">
+                          #{idx + 1} · {formatTime(m.startSec)} – {formatTime(m.endSec)}
+                        </span>
+                        <span className={`num-tab text-[13px] font-bold ${scoreTone(m.viralScore)}`}>
+                          {m.viralScore}/100
+                        </span>
+                      </div>
+                      <div className="text-[13.5px] font-semibold text-[var(--app-text)]">{m.title}</div>
+                      <p className="text-[12.5px] text-[var(--app-text-muted)]">“{m.hook}”</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {ytVideos.length > 1 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {ytVideos.map((v) => (
+                <div
+                  key={v.id}
+                  className="rounded-xl bg-[var(--app-elevated)] border border-[var(--app-border)] p-3 flex flex-col gap-2.5"
+                >
+                  {v.thumbnailUrl && (
+                    <img
+                      src={v.thumbnailUrl}
+                      alt=""
+                      className="w-full h-28 object-cover rounded-lg bg-black/20"
+                    />
+                  )}
+                  <div className="min-w-0 space-y-0.5 flex-1">
+                    <div className="text-[13px] font-semibold text-[var(--app-text)] line-clamp-2">
+                      {v.title}
+                    </div>
+                    <div className="text-[11.5px] text-[var(--app-text-muted)]">
+                      {v.channelName}
+                      {v.durationText ? ` · ${v.durationText}` : ''}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={ytAnalyzingId === v.id}
+                    onClick={() => void startInlineYtAnalysis(v)}
+                    className="min-h-[36px] px-3 rounded-lg text-[12px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                    style={{ background: 'var(--app-accent)', color: 'var(--app-accent-fg)' }}
+                  >
+                    {ytAnalyzingId === v.id ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" /> Analyzing…
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-3.5 h-3.5" /> Analyze Hooks
+                      </>
+                    )}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Recent Jobs Switcher */}
       {jobs.length > 1 && (
@@ -987,7 +1315,7 @@ export function VizardQuickClipper() {
                     }}
                   />
                 </div>
-                <div className="grid grid-cols-5 gap-1.5">
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
                   {PIPELINE_STEPS.map((st, idx) => {
                     const cur = stepIndexForStatus(activeJob.status);
                     const done = idx < cur;
@@ -1195,27 +1523,34 @@ export function VizardQuickClipper() {
                           setExpandedBreakdown((prev) => ({ ...prev, [m.id]: !prev[m.id] }))
                         }
                         className="shrink-0 px-3 py-2 rounded-xl bg-[var(--app-elevated)] border border-[var(--app-border)] text-center cursor-pointer hover:border-[var(--app-accent)]/50"
-                        title="Toggle weighted score breakdown"
+                        title="Estimated engagement-potential score (click for 7-factor breakdown)"
                       >
                         <div className={`num-tab text-[18px] font-extrabold leading-none ${scoreTone(m.viralScore)}`}>
                           {m.viralScore}
                         </div>
-                        <div className="text-[10px] text-[var(--app-text-subtle)] mt-0.5">Viral Score</div>
+                        <div className="text-[10px] text-[var(--app-text-subtle)] mt-0.5">Est. Score</div>
                       </button>
                     </div>
 
-                    {/* Score Breakdown */}
+                    {/* 7-Factor Score Breakdown & Penalties */}
                     {expandedBreakdown[m.id] && (
-                      <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 p-3 rounded-xl bg-[var(--app-elevated)] border border-[var(--app-border)]">
-                        {SCORE_METRICS.map((sm) => (
-                          <div key={sm.key} className="text-center">
-                            <div className="num-tab text-[13.5px] font-bold text-[var(--app-text)]">
-                              {m.scoreBreakdown[sm.key]}
+                      <div className="space-y-2 p-3 rounded-xl bg-[var(--app-elevated)] border border-[var(--app-border)]">
+                        <div className="grid grid-cols-4 sm:grid-cols-7 gap-2">
+                          {SCORE_METRICS.map((sm) => (
+                            <div key={sm.key} className="text-center">
+                              <div className="num-tab text-[13.5px] font-bold text-[var(--app-text)]">
+                                {m.scoreBreakdown[sm.key] ?? 70}
+                              </div>
+                              <div className="text-[10.5px] text-[var(--app-text-muted)]">{sm.label}</div>
+                              <div className="text-[9.5px] text-[var(--app-text-subtle)]">{sm.weight}</div>
                             </div>
-                            <div className="text-[10.5px] text-[var(--app-text-muted)]">{sm.label}</div>
-                            <div className="text-[9.5px] text-[var(--app-text-subtle)]">{sm.weight}</div>
+                          ))}
+                        </div>
+                        {m.penaltiesApplied && m.penaltiesApplied.length > 0 && (
+                          <div className="text-[11px] text-amber-600 dark:text-amber-400 pt-1 border-t border-[var(--app-border)]">
+                            Penalties applied: {m.penaltiesApplied.join(', ').replace(/_/g, ' ')}
                           </div>
-                        ))}
+                        )}
                       </div>
                     )}
 

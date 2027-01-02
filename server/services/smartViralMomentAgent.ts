@@ -10,14 +10,18 @@ import { probeVideoFile, renderClipWithFfmpeg } from './ffmpeg.ts';
 import { buildLocalOpenSourceMoments } from './localMomentFallback.ts';
 import { buildOpenSourceProviders } from './openSourceLlm.ts';
 import {
+  analyzeAudioClarity,
   analyzeKeyframesWithVision,
   detectScenesWithFfmpeg,
   detectSilenceWindows,
   extractAudioAndTranscribe,
+  type AudioClarityMetrics,
+  type FaceFramingHint,
   type KeyframeInsight,
   type SceneBoundary,
   type SilenceWindow,
 } from './multimodalVideoEngine.ts';
+import { syncAiClipJobToSupabase, uploadClipToSupabaseStorage } from './supabaseClipsSync.ts';
 import {
   TimelinePlanSchema,
   buildDefaultTimelinePlan,
@@ -35,10 +39,13 @@ export type SmartMonetization = 'advertiser_friendly' | 'needs_review' | 'limite
 export interface SmartMomentScoreBreakdown {
   hookStrength: number; // 25%
   emotionalEngagement: number; // 20%
-  informationValue: number; // 20%
-  storytelling: number; // 15%
+  informationValue: number; // 15%
+  curiositySurprise: number; // 15%
   standaloneContext: number; // 10%
-  audienceRelevance: number; // 10%
+  visualEngagement: number; // 10%
+  audioClarity: number; // 5%
+  storytelling?: number;
+  audienceRelevance?: number;
 }
 
 export interface SmartViralMoment {
@@ -60,6 +67,7 @@ export interface SmartViralMoment {
   suggestedPlatform: 'YouTube Shorts' | 'Instagram Reels' | 'TikTok' | 'YouTube Long-Form';
   viralScore: number;
   scoreBreakdown: SmartMomentScoreBreakdown;
+  penaltiesApplied?: string[];
   monetizationSuitability: SmartMonetization;
   copyrightRisk: 'low' | 'medium' | 'high';
   originalityNote: string;
@@ -74,6 +82,9 @@ export interface SmartViralMoment {
     downloadUrl: string;
     srtUrl?: string;
     vttUrl?: string;
+    supabasePath?: string;
+    signedUrl?: string;
+    validated?: boolean;
     aspectRatio: '9:16' | '1:1' | '16:9';
     framingMode: 'fit_blur' | 'smart_crop';
     width: number;
@@ -91,6 +102,7 @@ export type SmartJobStatus =
   | 'detecting_scenes'
   | 'analyzing_vision'
   | 'detecting_moments'
+  | 'rendering_clips'
   | 'completed'
   | 'failed';
 
@@ -110,7 +122,7 @@ export interface SmartClipJob {
   hasAudio: boolean;
   durationPreset: SmartDurationPreset;
   aspectRatio: '9:16' | '1:1' | '16:9';
-  language: 'auto' | 'english' | 'hindi' | 'hinglish';
+  language: 'auto' | 'english' | 'hindi' | 'hinglish' | 'nepali';
   clipCount: number;
   fileHash: string;
   fromCache: boolean;
@@ -123,16 +135,23 @@ export interface SmartClipJob {
   transcriptNote?: string;
   scenes: SceneBoundary[];
   silenceWindows: SilenceWindow[];
+  audioMetrics?: AudioClarityMetrics;
+  faceHint?: FaceFramingHint;
   visionInsights: KeyframeInsight[];
   visionModelUsed: string | null;
   visionMode: 'keyframe_sampling' | 'skipped';
   agentModelUsed: string | null;
   moments: SmartViralMoment[];
+  autoRenderClips?: boolean;
+  clipsRenderedCount?: number;
+  clipsTargetCount?: number;
   autoGenerateEditedVideo?: boolean;
   timelinePlan?: TimelineEditPlan;
   editedVideoStatus?: 'idle' | 'rendering' | 'completed' | 'failed';
   editedVideoError?: string;
   editedVideo?: EditedTimelineVideo;
+  supabaseSynced?: boolean;
+  supabaseNote?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -154,9 +173,12 @@ const MomentItemSchema = z.object({
   hook_score: z.coerce.number().min(0).max(100).default(75),
   emotion_score: z.coerce.number().min(0).max(100).default(72),
   information_score: z.coerce.number().min(0).max(100).default(74),
-  storytelling_score: z.coerce.number().min(0).max(100).default(72),
+  curiosity_score: z.coerce.number().min(0).max(100).optional().default(72),
+  storytelling_score: z.coerce.number().min(0).max(100).optional().default(72),
   standalone_context: z.coerce.number().min(0).max(100).default(75),
-  audience_relevance: z.coerce.number().min(0).max(100).default(76),
+  visual_score: z.coerce.number().min(0).max(100).optional().default(70),
+  audio_clarity_score: z.coerce.number().min(0).max(100).optional().default(75),
+  audience_relevance: z.coerce.number().min(0).max(100).optional().default(76),
   monetization_suitability: z.enum(['advertiser_friendly', 'needs_review', 'limited_risk']).default('needs_review'),
   copyright_risk: z.enum(['low', 'medium', 'high']).optional().default('low'),
   duplicate_risk: z.enum(['low', 'medium', 'high']).optional().default('low'),
@@ -282,22 +304,18 @@ function presetBounds(preset: SmartDurationPreset, videoDur: number): { minSec: 
   return { minSec: Math.min(30, maxAvail), maxSec: Math.min(45, maxAvail), targetSec: Math.min(38, maxAvail) };
 }
 
-function computeWeightedScore(b: SmartMomentScoreBreakdown): number {
-  const c = (n: number) => Math.max(0, Math.min(100, Math.round(Number.isFinite(n) ? n : 65)));
-  return Math.max(
-    0,
-    Math.min(
-      100,
-      Math.round(
-        c(b.hookStrength) * 0.25 +
-          c(b.emotionalEngagement) * 0.2 +
-          c(b.informationValue) * 0.2 +
-          c(b.storytelling) * 0.15 +
-          c(b.standaloneContext) * 0.1 +
-          c(b.audienceRelevance) * 0.1
-      )
-    )
-  );
+function computeWeightedScore(b: SmartMomentScoreBreakdown, penalties: string[] = []): number {
+  const c = (n: number | undefined) => Math.max(0, Math.min(100, Math.round(Number.isFinite(n) ? Number(n) : 65)));
+  const penaltyPts = penalties.length * 4;
+  const raw =
+    c(b.hookStrength) * 0.25 +
+    c(b.emotionalEngagement) * 0.2 +
+    c(b.informationValue) * 0.15 +
+    c(b.curiositySurprise) * 0.15 +
+    c(b.standaloneContext) * 0.1 +
+    c(b.visualEngagement) * 0.1 +
+    c(b.audioClarity) * 0.05;
+  return Math.max(0, Math.min(100, Math.round(raw - Math.min(20, penaltyPts))));
 }
 
 function snapToSentenceAndSilence(
@@ -306,12 +324,29 @@ function snapToSentenceAndSilence(
   segments: TranscriptSegment[],
   silences: SilenceWindow[],
   maxDur: number
-): { startSec: number; endSec: number; spokenText: string } {
+): { startSec: number; endSec: number; spokenText: string; penalties: string[] } {
   let s = Math.max(0, startSec);
   let e = Math.min(maxDur, Math.max(s + 5, endSec));
+  const penalties: string[] = [];
 
   if (segments.length > 0) {
-    // Snap start to closest segment beginning within ±3.5s
+    // Prefer exact word-level timestamps when available from Faster-Whisper / Groq Whisper
+    const allWords = segments.flatMap((seg) => seg.words || []);
+    if (allWords.length > 0) {
+      const nearStartWord = allWords.reduce((best, w) =>
+        Math.abs(w.start - s) < Math.abs(best.start - s) ? w : best
+      );
+      if (Math.abs(nearStartWord.start - s) <= 2.5) s = Math.max(0, nearStartWord.start);
+
+      const nearEndWord = allWords.reduce((best, w) =>
+        Math.abs(w.end - e) < Math.abs(best.end - e) ? w : best
+      );
+      if (Math.abs(nearEndWord.end - e) <= 3.0 && nearEndWord.end > s + 5) {
+        e = Math.min(maxDur, nearEndWord.end);
+      }
+    }
+
+    // Snap start/end to closest sentence/segment boundary so sentences aren't cut in half
     const nearStart = segments.reduce((best, seg) =>
       Math.abs(seg.start - s) < Math.abs(best.start - s) ? seg : best
     );
@@ -319,7 +354,6 @@ function snapToSentenceAndSilence(
       s = Math.max(0, nearStart.start);
     }
 
-    // Snap end to closest segment end within ±4.0s so sentences aren't chopped mid-word
     const nearEnd = segments.reduce((best, seg) =>
       Math.abs(seg.end - e) < Math.abs(best.end - e) ? seg : best
     );
@@ -328,7 +362,8 @@ function snapToSentenceAndSilence(
     }
   }
 
-  // Trim dead leading/trailing silence if detected
+  // Trim dead leading/trailing silence if detected & flag excessive internal silence
+  let internalSilence = 0;
   for (const sil of silences) {
     if (s >= sil.startSec && s < sil.endSec && sil.endSec < e - 4) {
       s = Number(sil.endSec.toFixed(1));
@@ -336,6 +371,13 @@ function snapToSentenceAndSilence(
     if (e > sil.startSec && e <= sil.endSec && sil.startSec > s + 4) {
       e = Number(sil.startSec.toFixed(1));
     }
+    const overlap = Math.max(0, Math.min(e, sil.endSec) - Math.max(s, sil.startSec));
+    if (overlap > 0.8) internalSilence += overlap;
+  }
+
+  const finalSpan = Math.max(1, e - s);
+  if (internalSilence / finalSpan > 0.35) {
+    penalties.push('long_silence');
   }
 
   const spokenText = segments
@@ -345,10 +387,15 @@ function snapToSentenceAndSilence(
     .join(' ')
     .slice(0, 1200);
 
+  if (spokenText && !/[.!?।]$/.test(spokenText.trim())) {
+    penalties.push('incomplete_sentence');
+  }
+
   return {
     startSec: Number(s.toFixed(1)),
-    endSec: Number(Math.max(s + 5, Math.min(maxDur, e)).toFixed(1)),
+    endSec: Number(Math.max(s + Math.min(5, maxDur), Math.min(maxDur, e)).toFixed(1)),
     spokenText,
+    penalties,
   };
 }
 
@@ -387,28 +434,51 @@ function parseJsonSafe(raw: string): Record<string, unknown> {
   throw new Error('Model returned invalid JSON.');
 }
 
+function chunkTranscriptSegments(segments: TranscriptSegment[]): TranscriptSegment[][] {
+  if (segments.length === 0) return [[]];
+  const MAX_CHARS = 9500;
+  const OVERLAP_SEGS = 4;
+  const chunks: TranscriptSegment[][] = [];
+  let idx = 0;
+  while (idx < segments.length) {
+    const cur: TranscriptSegment[] = [];
+    let len = 0;
+    let j = idx;
+    while (j < segments.length) {
+      const lineLen = segments[j].text.length + 22;
+      if (cur.length > 0 && len + lineLen > MAX_CHARS) break;
+      cur.push(segments[j]);
+      len += lineLen;
+      j++;
+    }
+    chunks.push(cur);
+    if (j >= segments.length) break;
+    idx = Math.max(idx + 1, j - OVERLAP_SEGS);
+  }
+  return chunks.slice(0, 6); // up to ~60k chars of transcript covered with overlap
+}
+
 async function runSmartViralMomentAgent(job: SmartClipJob): Promise<{
   moments: SmartViralMoment[];
   modelUsed: string;
 }> {
   const bounds = presetBounds(job.durationPreset, job.durationSec);
-  const transcriptText = job.transcriptSegments
-    .slice(0, 180)
-    .map((s) => `[${s.start.toFixed(1)}s-${s.end.toFixed(1)}s] ${s.text}`)
-    .join('\n')
-    .slice(0, 12000);
+  const transcriptChunks = chunkTranscriptSegments(job.transcriptSegments);
+  const audioScoreDefault = job.audioMetrics?.clarityScore ?? 75;
 
   const visionText = job.visionInsights.length
     ? job.visionInsights.map((v) => `[${Math.round(v.timeSec)}s] (${v.visualType}) ${v.summary}`).join('\n')
     : 'No keyframe descriptions available.';
 
   const sceneText = job.scenes.length
-    ? `Detected scene cuts (seconds): ${job.scenes.slice(0, 30).map((s) => s.timeSec).join(', ')}`
+    ? `Detected scene cuts (seconds): ${job.scenes.slice(0, 40).map((s) => s.timeSec).join(', ')}`
     : 'No scene cuts detected.';
 
   const langRule =
     job.language === 'hindi'
       ? 'Write titles, hooks, descriptions, and keywords in natural Hindi (or Romanized Hindi).'
+      : job.language === 'nepali'
+      ? 'Write titles, hooks, descriptions, and keywords in natural Nepali (preserving meaning accurately).'
       : job.language === 'hinglish'
       ? 'Write titles, hooks, descriptions, and keywords in punchy Hinglish.'
       : job.language === 'english'
@@ -417,156 +487,188 @@ async function runSmartViralMomentAgent(job: SmartClipJob): Promise<{
 
   const systemPrompt =
     'You are SmartViralMomentAgent, an expert short-form video editor, storyteller, and monetization reviewer. ' +
-    'Understand the real meaning of the transcript and sampled keyframe visuals. ' +
-    'Never invent spoken quotes or claim guaranteed virality or guaranteed monetization. ' +
-    'Respect sentence boundaries and avoid overlapping duplicate windows. Return ONLY one valid JSON object.';
+    'Understand the real meaning of the FULL transcript and sampled keyframe visuals. ' +
+    'Never invent spoken quotes, never invent timestamps outside the provided chunk range, and never claim guaranteed virality. ' +
+    'Score engagement potential transparently. Respect sentence boundaries and avoid overlapping duplicate windows. Return ONLY one valid JSON object.';
 
-  const userPrompt = [
-    `Video Title: ${job.videoTitle}`,
-    `Total Duration: ${job.durationSec.toFixed(1)}s (${job.width}x${job.height}, ${job.fps}fps, hasAudio=${job.hasAudio})`,
-    `Target Clips: up to ${job.clipCount} non-overlapping clips`,
-    `Target Clip Duration: ${bounds.minSec}s to ${bounds.maxSec}s (ideal ~${bounds.targetSec}s)`,
-    `Transcript Source: ${job.transcriptSource}`,
-    langRule,
-    '',
-    sceneText,
-    '',
-    `Sampled Visual Context (discrete keyframes):\n${visionText}`,
-    '',
-    transcriptText
-      ? `Full Timestamped Transcript:\n${transcriptText}`
-      : 'No spoken transcript available — anchor clips to real scene changes and sampled visual moments only, and note in originality_note that this clip relies on visual pacing.',
-    '',
-    'Look for: powerful openings, curiosity moments, emotional stories, surprising facts, lessons, explanations, humor, strong opinions, advice, Q&A.',
-    'Return ONLY JSON matching this schema:',
-    '{',
-    '  "moments": [',
-    '    {',
-    '      "start_time": 0.0,',
-    '      "end_time": 34.5,',
-    '      "hook": "Strong opening line preserving original meaning",',
-    '      "alternative_hooks": ["Alt hook 1", "Alt hook 2", "Alt hook 3"],',
-    '      "title": "Concise viral-style title",',
-    '      "description": "1-2 sentence social description",',
-    '      "main_topic": "Core topic",',
-    '      "category": "motivation|education|storytelling|funny|opinion|highlight|advice",',
-    '      "hashtags": ["#shorts", "#tag2", "#tag3"],',
-    '      "seo_keywords": ["keyword 1", "keyword 2"],',
-    '      "thumbnail_text": "3-5 WORD HOOK",',
-    '      "suggested_audience": "Who will care most",',
-    '      "suggested_platform": "YouTube Shorts|Instagram Reels|TikTok|YouTube Long-Form",',
-    '      "hook_score": 88,',
-    '      "emotion_score": 82,',
-    '      "information_score": 79,',
-    '      "storytelling_score": 84,',
-    '      "standalone_context": 86,',
-    '      "audience_relevance": 85,',
-    '      "monetization_suitability": "advertiser_friendly|needs_review|limited_risk",',
-    '      "copyright_risk": "low|medium|high",',
-    '      "duplicate_risk": "low|medium|high",',
-    '      "originality_note": "Brief originality note",',
-    '      "reason": "Why this moment stands out"',
-    '    }',
-    '  ]',
-    '}',
-  ].join('\n');
-
-  const providers = buildOpenSourceProviders({
-    systemPrompt,
-    userPrompt,
-    temperature: 0.35,
-    maxTokens: 2400,
-    jsonMode: true,
-    timeoutMs: 26000,
-  });
-
+  const allMoments: SmartViralMoment[] = [];
+  const modelsUsed = new Set<string>();
   const errs: string[] = [];
-  for (const p of providers) {
-    if (!p.available) continue;
-    try {
-      const out = await p.run();
-      if (!out.text.trim()) {
-        errs.push(`${p.label}: empty`);
-        continue;
+
+  for (let cIdx = 0; cIdx < transcriptChunks.length; cIdx++) {
+    const chunkSegs = transcriptChunks[cIdx];
+    const chunkStart = chunkSegs[0]?.start ?? 0;
+    const chunkEnd = chunkSegs[chunkSegs.length - 1]?.end ?? job.durationSec;
+    const transcriptText = chunkSegs
+      .map((s) => `[${s.start.toFixed(1)}s-${s.end.toFixed(1)}s] ${s.text}`)
+      .join('\n');
+    const perChunkTarget = Math.max(2, Math.min(job.clipCount, Math.ceil(job.clipCount / transcriptChunks.length) + 1));
+
+    const userPrompt = [
+      `Video Title: ${job.videoTitle}`,
+      `Total Duration: ${job.durationSec.toFixed(1)}s (${job.width}x${job.height}, ${job.fps}fps, hasAudio=${job.hasAudio})`,
+      transcriptChunks.length > 1
+        ? `Analyzing Transcript Chunk ${cIdx + 1}/${transcriptChunks.length} covering ${chunkStart.toFixed(1)}s to ${chunkEnd.toFixed(1)}s (keep exact original timestamps).`
+        : 'Analyzing the FULL video timeline.',
+      `Target Clips: up to ${perChunkTarget} non-overlapping clips from this section`,
+      `Target Clip Duration: ${bounds.minSec}s to ${bounds.maxSec}s (ideal ~${bounds.targetSec}s)`,
+      `Audio Clarity Signal: ${audioScoreDefault}/100 (mean ${job.audioMetrics?.meanVolumeDb ?? -20} dB)`,
+      `Transcript Source: ${job.transcriptSource}`,
+      langRule,
+      '',
+      sceneText,
+      '',
+      `Sampled Visual Context (discrete keyframes):\n${visionText}`,
+      '',
+      transcriptText
+        ? `Timestamped Transcript:\n${transcriptText}`
+        : 'No spoken transcript available — anchor clips to real scene changes and sampled visual moments only, and note in originality_note that this clip relies on visual pacing.',
+      '',
+      'Look for: powerful openings, interesting Q&A, emotional moments, humor, surprising facts, life lessons, motivation, storytelling, unexpected revelations, strong conclusions.',
+      'Return ONLY JSON matching this schema:',
+      '{',
+      '  "moments": [',
+      '    {',
+      '      "start_time": 0.0,',
+      '      "end_time": 34.5,',
+      '      "hook": "Strong opening line preserving original meaning",',
+      '      "alternative_hooks": ["Alt hook 1", "Alt hook 2", "Alt hook 3"],',
+      '      "title": "Concise engaging title",',
+      '      "description": "1-2 sentence social description",',
+      '      "main_topic": "Core topic",',
+      '      "category": "motivation|education|storytelling|funny|opinion|highlight|advice",',
+      '      "hashtags": ["#shorts", "#tag2", "#tag3"],',
+      '      "seo_keywords": ["keyword 1", "keyword 2"],',
+      '      "thumbnail_text": "3-5 WORD HOOK",',
+      '      "suggested_audience": "Who will care most",',
+      '      "suggested_platform": "YouTube Shorts|Instagram Reels|TikTok|YouTube Long-Form",',
+      '      "hook_score": 88,',
+      '      "emotion_score": 82,',
+      '      "information_score": 79,',
+      '      "curiosity_score": 84,',
+      '      "standalone_context": 86,',
+      '      "visual_score": 76,',
+      `      "audio_clarity_score": ${audioScoreDefault},`,
+      '      "monetization_suitability": "advertiser_friendly|needs_review|limited_risk",',
+      '      "copyright_risk": "low|medium|high",',
+      '      "duplicate_risk": "low|medium|high",',
+      '      "originality_note": "Brief originality note",',
+      '      "reason": "Why this moment stands out"',
+      '    }',
+      '  ]',
+      '}',
+    ].join('\n');
+
+    const providers = buildOpenSourceProviders({
+      systemPrompt,
+      userPrompt,
+      temperature: 0.35,
+      maxTokens: 2400,
+      jsonMode: true,
+      timeoutMs: 26000,
+    });
+
+    for (const p of providers) {
+      if (!p.available) continue;
+      try {
+        const out = await p.run();
+        if (!out.text.trim()) {
+          errs.push(`${p.label}: empty`);
+          continue;
+        }
+        const rawObj = parseJsonSafe(out.text);
+        const parsed = AgentOutputSchema.safeParse(rawObj);
+        if (!parsed.success) {
+          errs.push(`${p.label}: schema validation failed`);
+          continue;
+        }
+
+        let added = 0;
+        for (const m of parsed.data.moments) {
+          let s = Math.max(0, Math.min(Math.max(0, job.durationSec - Math.min(5, job.durationSec)), m.start_time));
+          let e = Math.min(job.durationSec, Math.max(s + Math.min(5, job.durationSec), m.end_time));
+          const snapped = snapToSentenceAndSilence(s, e, job.transcriptSegments, job.silenceWindows, job.durationSec);
+          s = snapped.startSec;
+          e = snapped.endSec;
+
+          const overlaps = allMoments.some((existing) => {
+            const inter = Math.max(0, Math.min(existing.endSec, e) - Math.max(existing.startSec, s));
+            const minLen = Math.min(existing.durationSec, e - s);
+            return minLen > 0 && inter / minLen > 0.45;
+          });
+          if (overlaps) continue;
+
+          const penalties = [...snapped.penalties];
+          if (audioScoreDefault < 50) penalties.push('poor_audio');
+          if (m.hook_score < 50) penalties.push('weak_opening');
+
+          const breakdown: SmartMomentScoreBreakdown = {
+            hookStrength: Math.round(m.hook_score),
+            emotionalEngagement: Math.round(m.emotion_score),
+            informationValue: Math.round(m.information_score),
+            curiositySurprise: Math.round(m.curiosity_score),
+            standaloneContext: Math.round(m.standalone_context),
+            visualEngagement: Math.round(m.visual_score),
+            audioClarity: Math.round(m.audio_clarity_score || audioScoreDefault),
+            storytelling: Math.round(m.storytelling_score),
+            audienceRelevance: Math.round(m.audience_relevance),
+          };
+
+          const plat =
+            m.suggested_platform === 'Instagram Reels' ||
+            m.suggested_platform === 'TikTok' ||
+            m.suggested_platform === 'YouTube Long-Form'
+              ? m.suggested_platform
+              : 'YouTube Shorts';
+
+          allMoments.push({
+            id: newId('svm'),
+            startSec: s,
+            endSec: e,
+            durationSec: Number((e - s).toFixed(1)),
+            spokenText: snapped.spokenText,
+            mainTopic: m.main_topic,
+            category: m.category,
+            hook: m.hook || `Watch from ${Math.floor(s)}s`,
+            alternativeHooks: m.alternative_hooks.slice(0, 3),
+            title: m.title,
+            description: m.description,
+            hashtags: m.hashtags.slice(0, 10).map((h) => (h.startsWith('#') ? h : `#${h.replace(/\s+/g, '')}`)),
+            seoKeywords: m.seo_keywords.slice(0, 8),
+            thumbnailText: m.thumbnail_text,
+            suggestedAudience: m.suggested_audience,
+            suggestedPlatform: plat,
+            viralScore: computeWeightedScore(breakdown, penalties),
+            scoreBreakdown: breakdown,
+            penaltiesApplied: penalties,
+            monetizationSuitability: m.monetization_suitability,
+            copyrightRisk: m.copyright_risk,
+            originalityNote: m.originality_note,
+            duplicateRisk: m.duplicate_risk,
+            reason: m.reason,
+            reviewStatus: 'pending',
+            renderStatus: 'idle',
+          });
+          added += 1;
+        }
+
+        if (added > 0) {
+          modelsUsed.add(out.modelUsed);
+          break;
+        }
+        errs.push(`${p.label}: 0 non-overlapping moments`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        errs.push(`${p.label}: ${msg.replace(/\s+/g, ' ').slice(0, 100)}`);
       }
-      const rawObj = parseJsonSafe(out.text);
-      const parsed = AgentOutputSchema.safeParse(rawObj);
-      if (!parsed.success) {
-        errs.push(`${p.label}: schema validation failed`);
-        continue;
-      }
-
-      const moments: SmartViralMoment[] = [];
-      for (const m of parsed.data.moments) {
-        let s = Math.max(0, Math.min(Math.max(0, job.durationSec - 5), m.start_time));
-        let e = Math.min(job.durationSec, Math.max(s + 5, m.end_time));
-        const snapped = snapToSentenceAndSilence(s, e, job.transcriptSegments, job.silenceWindows, job.durationSec);
-        s = snapped.startSec;
-        e = snapped.endSec;
-
-        const overlaps = moments.some((existing) => {
-          const inter = Math.max(0, Math.min(existing.endSec, e) - Math.max(existing.startSec, s));
-          const minLen = Math.min(existing.durationSec, e - s);
-          return minLen > 0 && inter / minLen > 0.45;
-        });
-        if (overlaps) continue;
-
-        const breakdown: SmartMomentScoreBreakdown = {
-          hookStrength: Math.round(m.hook_score),
-          emotionalEngagement: Math.round(m.emotion_score),
-          informationValue: Math.round(m.information_score),
-          storytelling: Math.round(m.storytelling_score),
-          standaloneContext: Math.round(m.standalone_context),
-          audienceRelevance: Math.round(m.audience_relevance),
-        };
-
-        const plat =
-          m.suggested_platform === 'Instagram Reels' ||
-          m.suggested_platform === 'TikTok' ||
-          m.suggested_platform === 'YouTube Long-Form'
-            ? m.suggested_platform
-            : 'YouTube Shorts';
-
-        moments.push({
-          id: newId('svm'),
-          startSec: s,
-          endSec: e,
-          durationSec: Number((e - s).toFixed(1)),
-          spokenText: snapped.spokenText,
-          mainTopic: m.main_topic,
-          category: m.category,
-          hook: m.hook || `Watch from ${Math.floor(s)}s`,
-          alternativeHooks: m.alternative_hooks.slice(0, 3),
-          title: m.title,
-          description: m.description,
-          hashtags: m.hashtags.slice(0, 10).map((h) => (h.startsWith('#') ? h : `#${h.replace(/\s+/g, '')}`)),
-          seoKeywords: m.seo_keywords.slice(0, 8),
-          thumbnailText: m.thumbnail_text,
-          suggestedAudience: m.suggested_audience,
-          suggestedPlatform: plat,
-          viralScore: computeWeightedScore(breakdown),
-          scoreBreakdown: breakdown,
-          monetizationSuitability: m.monetization_suitability,
-          copyrightRisk: m.copyright_risk,
-          originalityNote: m.originality_note,
-          duplicateRisk: m.duplicate_risk,
-          reason: m.reason,
-          reviewStatus: 'pending',
-          renderStatus: 'idle',
-        });
-      }
-
-      if (moments.length > 0) {
-        return {
-          moments: moments.sort((a, b) => b.viralScore - a.viralScore).slice(0, job.clipCount),
-          modelUsed: out.modelUsed,
-        };
-      }
-      errs.push(`${p.label}: 0 non-overlapping moments`);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      errs.push(`${p.label}: ${msg.replace(/\s+/g, ' ').slice(0, 100)}`);
     }
+  }
+
+  if (allMoments.length > 0) {
+    return {
+      moments: allMoments.sort((a, b) => b.viralScore - a.viralScore).slice(0, job.clipCount),
+      modelUsed: Array.from(modelsUsed).join(', ') || 'open-source-llm',
+    };
   }
 
   // All remote open-source LLM providers unavailable/rate-limited ->
@@ -584,15 +686,20 @@ async function runSmartViralMomentAgent(job: SmartClipJob): Promise<{
     segments: job.transcriptSegments,
     scenes: job.scenes,
     visionInsights: job.visionInsights,
+    audioClarityScore: audioScoreDefault,
   });
   const localMoments: SmartViralMoment[] = local.moments.map((m) => {
     const snapped = snapToSentenceAndSilence(m.start_time, m.end_time, job.transcriptSegments, job.silenceWindows, job.durationSec);
+    const penalties = Array.from(new Set([...(m.penalties || []), ...snapped.penalties]));
     const breakdown: SmartMomentScoreBreakdown = {
       hookStrength: m.hook_score,
       emotionalEngagement: m.emotion_score,
       informationValue: m.information_score,
-      storytelling: m.storytelling_score,
+      curiositySurprise: m.curiosity_score,
       standaloneContext: m.standalone_context,
+      visualEngagement: m.visual_score,
+      audioClarity: m.audio_clarity_score,
+      storytelling: m.storytelling_score,
       audienceRelevance: m.audience_relevance,
     };
     return {
@@ -612,8 +719,9 @@ async function runSmartViralMomentAgent(job: SmartClipJob): Promise<{
       thumbnailText: m.thumbnail_text,
       suggestedAudience: m.suggested_audience,
       suggestedPlatform: m.suggested_platform,
-      viralScore: computeWeightedScore(breakdown),
+      viralScore: computeWeightedScore(breakdown, penalties),
       scoreBreakdown: breakdown,
+      penaltiesApplied: penalties,
       monetizationSuitability: m.monetization_suitability,
       copyrightRisk: m.copyright_risk,
       originalityNote: m.originality_note,
@@ -776,6 +884,7 @@ async function executeJob(jobId: string): Promise<void> {
       job.transcriptSource = tr.source;
       job.transcriptNote = tr.note;
       workerScenes = tr.workerScenes;
+      if (tr.faceHint) job.faceHint = tr.faceHint;
       if (tr.segments.length > 0) {
         store.transcripts = [
           {
@@ -793,10 +902,10 @@ async function executeJob(jobId: string): Promise<void> {
       }
     }
 
-    // Stage 3: Scene boundaries + Silence detection
+    // Stage 3: Scene boundaries + Silence detection + Audio clarity
     job.status = 'detecting_scenes';
     job.progress = 52;
-    job.stageMessage = 'Detecting scene cuts and silence pauses with FFmpeg…';
+    job.stageMessage = 'Detecting scene cuts, pauses & audio clarity with FFmpeg…';
     job.updatedAt = new Date().toISOString();
     persistJobs();
 
@@ -804,8 +913,10 @@ async function executeJob(jobId: string): Promise<void> {
       workerScenes ? Promise.resolve(workerScenes) : detectScenesWithFfmpeg(fullPath, job.durationSec),
       job.hasAudio ? detectSilenceWindows(fullPath) : Promise.resolve([]),
     ]);
+    const audioMetrics = await analyzeAudioClarity(fullPath, job.durationSec, silences, job.hasAudio);
     job.scenes = scenes;
     job.silenceWindows = silences;
+    job.audioMetrics = audioMetrics;
 
     // Stage 4: Vision AI keyframe sampling
     job.status = 'analyzing_vision';
@@ -841,8 +952,45 @@ async function executeJob(jobId: string): Promise<void> {
       videoDurationSec: job.durationSec,
     });
 
+    // Stage 6: Auto-render top 3-5 individual 9:16 clips (validated with ffprobe, blurred bg keeps faces safe!)
+    const shouldAutoRenderClips =
+      job.autoRenderClips !== undefined
+        ? job.autoRenderClips
+        : process.env.AUTO_RENDER_CLIPS !== 'false';
+
+    if (shouldAutoRenderClips && job.moments.length > 0) {
+      const targetMoments = job.moments.slice(0, Math.min(5, job.clipCount));
+      job.status = 'rendering_clips';
+      job.clipsTargetCount = targetMoments.length;
+      job.clipsRenderedCount = 0;
+      job.progress = 88;
+      job.stageMessage = `Rendering ${targetMoments.length} vertical ${job.aspectRatio} MP4 clip${targetMoments.length === 1 ? '' : 's'}…`;
+      job.updatedAt = new Date().toISOString();
+      persistJobs();
+
+      for (let i = 0; i < targetMoments.length; i++) {
+        const m = targetMoments[i];
+        try {
+          job.stageMessage = `Rendering clip ${i + 1}/${targetMoments.length} (${m.startSec}s–${m.endSec}s)…`;
+          job.progress = 88 + Math.round((i / Math.max(1, targetMoments.length)) * 8);
+          persistJobs();
+          await renderSmartClipMp4(job.id, m.id, {
+            userId: job.userId,
+            aspectRatio: job.aspectRatio,
+            framingMode: 'fit_blur',
+            subtitleStyle: 'bold',
+            burnSubtitles: true,
+            textOverlay: '',
+          });
+          job.clipsRenderedCount = (job.clipsRenderedCount || 0) + 1;
+        } catch (clipErr) {
+          console.warn(`[smartViralMomentAgent] Auto-render clip ${i + 1} failed:`, clipErr);
+        }
+      }
+    }
+
     if (job.autoGenerateEditedVideo && job.timelinePlan.segments.length > 0) {
-      job.progress = 92;
+      job.progress = 96;
       job.stageMessage = 'Stitching best moments into a fully edited timeline video…';
       job.editedVideoStatus = 'rendering';
       job.editedVideoError = undefined;
@@ -893,13 +1041,23 @@ async function executeJob(jobId: string): Promise<void> {
       }
     }
 
+    const renderedTotal = job.moments.filter((m) => m.renderStatus === 'completed' && m.renderedClip).length;
+    job.clipsRenderedCount = renderedTotal;
     job.status = 'completed';
     job.progress = 100;
     job.stageMessage =
-      job.editedVideoStatus === 'completed'
+      renderedTotal > 0
+        ? `Ready! Found ${job.moments.length} moments & validated ${renderedTotal} playable MP4 clip${renderedTotal === 1 ? '' : 's'}.`
+        : job.editedVideoStatus === 'completed'
         ? `Ready! Found ${job.moments.length} moments & generated your fully edited timeline MP4.`
-        : `Ready! Found ${job.moments.length} ranked viral moment${job.moments.length === 1 ? '' : 's'}.`;
+        : `Ready! Found ${job.moments.length} ranked moment${job.moments.length === 1 ? '' : 's'}.`;
     job.updatedAt = new Date().toISOString();
+    persistJobs();
+
+    // Best-effort Supabase DB sync (graceful no-op when unconfigured)
+    const sbSync = await syncAiClipJobToSupabase(job);
+    job.supabaseSynced = sbSync.synced;
+    if (sbSync.error) job.supabaseNote = sbSync.error;
     persistJobs();
 
     saveCache({
@@ -959,8 +1117,9 @@ export function createSmartClipJob(params: {
   hasAudio: boolean;
   durationPreset: SmartDurationPreset;
   aspectRatio: '9:16' | '1:1' | '16:9';
-  language: 'auto' | 'english' | 'hindi' | 'hinglish';
+  language: 'auto' | 'english' | 'hindi' | 'hinglish' | 'nepali';
   clipCount: number;
+  autoRenderClips?: boolean;
   autoGenerateEditedVideo?: boolean;
 }): SmartClipJob {
   ensureLoaded();
@@ -997,6 +1156,9 @@ export function createSmartClipJob(params: {
     visionMode: 'skipped',
     agentModelUsed: null,
     moments: [],
+    autoRenderClips: params.autoRenderClips,
+    clipsRenderedCount: 0,
+    clipsTargetCount: 0,
     autoGenerateEditedVideo: Boolean(params.autoGenerateEditedVideo),
     editedVideoStatus: 'idle',
     createdAt: now,
@@ -1122,6 +1284,14 @@ export async function renderSmartClipMp4(
       throw new Error('FFmpeg did not create a valid non-empty MP4 output file.');
     }
 
+    // Optional upload to private Supabase Storage bucket (signed URL, never faked)
+    const sbUp = await uploadClipToSupabaseStorage({
+      userId: job.userId,
+      jobId: job.id,
+      clipId: exportId,
+      localMp4Path: rendered.outputPath,
+    });
+
     const fileUrl = `/api/files/exports/${rendered.filename}`;
     const downloadUrl = `/api/files/exports/${rendered.filename}?download=1`;
 
@@ -1132,6 +1302,8 @@ export async function renderSmartClipMp4(
       downloadUrl,
       srtUrl: rendered.srtUrl,
       vttUrl: rendered.vttUrl,
+      ...(sbUp.uploaded ? { supabasePath: sbUp.storagePath, signedUrl: sbUp.signedUrl } : {}),
+      validated: Boolean(rendered.validated ?? true),
       aspectRatio: opts.aspectRatio,
       framingMode: opts.framingMode,
       width: rendered.width,

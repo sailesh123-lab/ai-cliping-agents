@@ -85,11 +85,18 @@ export interface UploadedMedia {
   createdAt: string;
 }
 
+export interface TranscriptWord {
+  word: string;
+  start: number;
+  end: number;
+}
+
 export interface TranscriptSegment {
   start: number;
   end: number;
   text: string;
   speaker?: string;
+  words?: TranscriptWord[];
 }
 
 export interface Transcript {

@@ -1,1 +1,223 @@
-{}
+{
+  "6e2e06802efe80dd26f945c0_15-30_english_3": {
+    "cacheKey": "6e2e06802efe80dd26f945c0_15-30_english_3",
+    "transcriptSource": "none",
+    "transcriptSegments": [],
+    "scenes": [
+      {
+        "index": 0,
+        "timeSec": 0
+      },
+      {
+        "index": 1,
+        "timeSec": 12
+      },
+      {
+        "index": 2,
+        "timeSec": 24
+      }
+    ],
+    "silenceWindows": [],
+    "visionInsights": [
+      {
+        "timeSec": 0,
+        "summary": "Keyframe #1 measured locally via FFmpeg signalstats: balanced lighting (luma 87/255), warm/red-magenta palette (saturation 126).",
+        "hasSpeaker": false,
+        "visualType": "b_roll"
+      },
+      {
+        "timeSec": 12,
+        "summary": "Keyframe #2 measured locally via FFmpeg signalstats: low-key/dark lighting (luma 46/255), cool/blue palette (saturation 128).",
+        "hasSpeaker": false,
+        "visualType": "other"
+      },
+      {
+        "timeSec": 24,
+        "summary": "Keyframe #3 measured locally via FFmpeg signalstats: balanced lighting (luma 90/255), green/teal palette (saturation 77).",
+        "hasSpeaker": false,
+        "visualType": "other"
+      }
+    ],
+    "visionModelUsed": "ffmpeg-signalstats-local",
+    "agentModelUsed": "nemotron-lightning-3p5-30b-a3b",
+    "moments": [
+      {
+        "id": "svm-5e3f8f70",
+        "startSec": 0,
+        "endSec": 34.5,
+        "durationSec": 34.5,
+        "spokenText": "",
+        "mainTopic": "visual pacing and color psychology",
+        "category": "storytelling",
+        "hook": "Warm b-roll opens with balanced lighting and red-magenta tones",
+        "alternativeHooks": [
+          "From warmth to darkness: a visual shift",
+          "Red-magenta palette sets the opening mood",
+          "Balanced lighting meets cool blue contrast"
+        ],
+        "title": "Visual Journey: Warmth to Cool Blue",
+        "description": "A 34-second edit pacing through distinct lighting and color shifts, from warm red-magenta to cool blue and teal tones.",
+        "hashtags": [
+          "#shorts",
+          "#visualstorytelling",
+          "#colorpalette"
+        ],
+        "seoKeywords": [
+          "visual pacing",
+          "color psychology",
+          "lighting shifts"
+        ],
+        "thumbnailText": "WARM TO COOL SHIFT",
+        "suggestedAudience": "editors, designers, and visual storytellers",
+        "suggestedPlatform": "YouTube Shorts",
+        "viralScore": 79,
+        "scoreBreakdown": {
+          "hookStrength": 82,
+          "emotionalEngagement": 78,
+          "informationValue": 70,
+          "curiositySurprise": 80,
+          "standaloneContext": 85,
+          "visualEngagement": 76,
+          "audioClarity": 94,
+          "storytelling": 72,
+          "audienceRelevance": 76
+        },
+        "penaltiesApplied": [],
+        "monetizationSuitability": "advertiser_friendly",
+        "copyrightRisk": "low",
+        "originalityNote": "Clip relies on visual pacing and natural scene changes; no spoken transcript available.",
+        "duplicateRisk": "low",
+        "reason": "Opens with a strong, balanced keyframe and pivots through two distinct lighting/color shifts, creating a natural narrative arc without dialogue.",
+        "reviewStatus": "pending",
+        "renderStatus": "completed",
+        "renderedClip": {
+          "exportId": "sclip-f2ca18d9",
+          "fileUrl": "/api/files/exports/sclip-f2ca18d9_9x16.mp4",
+          "downloadUrl": "/api/files/exports/sclip-f2ca18d9_9x16.mp4?download=1",
+          "validated": true,
+          "aspectRatio": "9:16",
+          "framingMode": "fit_blur",
+          "width": 1080,
+          "height": 1920,
+          "fileSizeBytes": 468377,
+          "durationSec": 34.5,
+          "createdAt": "2027-01-02T10:15:33.600Z"
+        }
+      }
+    ],
+    "savedAt": "2027-01-02T10:15:33.957Z"
+  },
+  "ab6fc9fd52650f30b972da21_auto_english_2": {
+    "cacheKey": "ab6fc9fd52650f30b972da21_auto_english_2",
+    "transcriptSource": "none",
+    "transcriptSegments": [],
+    "scenes": [
+      {
+        "index": 0,
+        "timeSec": 0
+      },
+      {
+        "index": 1,
+        "timeSec": 3.8
+      },
+      {
+        "index": 2,
+        "timeSec": 6.69
+      }
+    ],
+    "silenceWindows": [
+      {
+        "startSec": 8.011542,
+        "endSec": 10.026667
+      }
+    ],
+    "visionInsights": [
+      {
+        "timeSec": 0,
+        "summary": "Keyframe #1 measured locally via FFmpeg signalstats: balanced lighting (luma 111/255), mixed color palette (saturation 12).",
+        "hasSpeaker": false,
+        "visualType": "b_roll"
+      },
+      {
+        "timeSec": 3.8,
+        "summary": "Keyframe #2 measured locally via FFmpeg signalstats: balanced lighting (luma 178/255), mixed color palette (saturation 26).",
+        "hasSpeaker": false,
+        "visualType": "other"
+      },
+      {
+        "timeSec": 6.7,
+        "summary": "Keyframe #3 measured locally via FFmpeg signalstats: balanced lighting (luma 170/255), mixed color palette (saturation 24).",
+        "hasSpeaker": false,
+        "visualType": "other"
+      }
+    ],
+    "visionModelUsed": "ffmpeg-signalstats-local",
+    "agentModelUsed": "nemotron-lightning-3p5-30b-a3b",
+    "moments": [
+      {
+        "id": "svm-78119ca4",
+        "startSec": 0,
+        "endSec": 8,
+        "durationSec": 8,
+        "spokenText": "",
+        "mainTopic": "visual editing",
+        "category": "education",
+        "hook": "Balanced lighting and mixed colors set the tone",
+        "alternativeHooks": [
+          "Visual pacing drives the story forward",
+          "Every frame tells a part of the journey",
+          "Lighting shifts reveal the narrative arc"
+        ],
+        "title": "Visual Pacing in 10 Seconds",
+        "description": "A quick study of how lighting and color palette evolve within a short clip.",
+        "hashtags": [
+          "#shorts",
+          "#videoediting",
+          "#visualstorytelling"
+        ],
+        "seoKeywords": [
+          "video editing",
+          "lighting",
+          "color palette"
+        ],
+        "thumbnailText": "BALANCED LIGHTING",
+        "suggestedAudience": "video editors and content creators",
+        "suggestedPlatform": "YouTube Shorts",
+        "viralScore": 68,
+        "scoreBreakdown": {
+          "hookStrength": 78,
+          "emotionalEngagement": 45,
+          "informationValue": 72,
+          "curiositySurprise": 70,
+          "standaloneContext": 75,
+          "visualEngagement": 76,
+          "audioClarity": 72,
+          "storytelling": 72,
+          "audienceRelevance": 76
+        },
+        "penaltiesApplied": [],
+        "monetizationSuitability": "advertiser_friendly",
+        "copyrightRisk": "low",
+        "originalityNote": "Clip relies on visual pacing and FFmpeg signalstats analysis; no spoken transcript available.",
+        "duplicateRisk": "low",
+        "reason": "Opens with a strong visual description of lighting and color, immediately setting context through objective metrics.",
+        "reviewStatus": "pending",
+        "renderStatus": "completed",
+        "renderedClip": {
+          "exportId": "sclip-7da55f43",
+          "fileUrl": "/api/files/exports/sclip-7da55f43_9x16.mp4",
+          "downloadUrl": "/api/files/exports/sclip-7da55f43_9x16.mp4?download=1",
+          "validated": true,
+          "aspectRatio": "9:16",
+          "framingMode": "fit_blur",
+          "width": 1080,
+          "height": 1920,
+          "fileSizeBytes": 2510164,
+          "durationSec": 8,
+          "createdAt": "2027-01-02T10:16:45.672Z"
+        }
+      }
+    ],
+    "savedAt": "2027-01-02T10:16:46.056Z"
+  }
+}

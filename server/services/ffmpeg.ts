@@ -1,5 +1,6 @@
 import { execFile } from 'child_process';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
 import { ENV, EXPORTS_DIR, SUBTITLES_DIR, TEMP_DIR, THUMBS_DIR } from '../config/env.ts';
@@ -214,6 +215,7 @@ export async function renderClipWithFfmpeg(params: {
   fileSizeBytes: number;
   srtUrl?: string;
   vttUrl?: string;
+  validated?: boolean;
 }> {
   if (!fs.existsSync(params.inputVideoPath)) {
     throw new Error('Authorized source video file is missing from server storage.');
@@ -244,46 +246,83 @@ export async function renderClipWithFfmpeg(params: {
         `crop=${targetW}:${targetH}:x='(iw-${targetW})/2 + (iw-${targetW})*${offset.toFixed(3)}':y='(ih-${targetH})/2'`,
       ];
 
-  // Always write downloadable SRT/VTT files
+  // Keep safe social-media margins (no text near bottom buttons or top notch)
+  const tempSubFiles: string[] = [];
   let srtUrl: string | undefined;
   let vttUrl: string | undefined;
+  const escapeFilterPath = (p: string) =>
+    p.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'");
+
   if (params.subtitleSegments.length > 0) {
     const subs = writeSubtitleFiles(params.exportId, params.subtitleSegments);
     srtUrl = subs.srtUrl;
     vttUrl = subs.vttUrl;
     if (params.burnSubtitles) {
-      const escaped = subs.srtPath.replace(/\\/g, '/').replace(/:/g, '\\:');
-      const subFilter = `subtitles='${escaped}':force_style='${SUBTITLE_STYLES[params.subtitleStyle]}'`;
+      // Copy SRT to os.tmpdir() to avoid quoting/backslash issues in STORAGE_DIR paths
+      const tmpSrt = path.join(os.tmpdir(), `aiclip_${params.exportId}.srt`);
+      fs.copyFileSync(subs.srtPath, tmpSrt);
+      tempSubFiles.push(tmpSrt);
+      const subFilter = `subtitles='${escapeFilterPath(tmpSrt)}':force_style='${SUBTITLE_STYLES[params.subtitleStyle]}'`;
       if (useBlurPad) postFilters.push(subFilter);
       else filters.push(subFilter);
     }
   }
 
+  // Use libass .ass overlay instead of drawtext (works even on FFmpeg builds without libfreetype/drawtext)
   if (params.textOverlay.trim()) {
-    const safeOverlay = params.textOverlay
+    const cleanText = params.textOverlay
       .trim()
-      .replace(/\\/g, '')
-      .replace(/'/g, '')
-      .replace(/:/g, ' ');
-    const txtFilter = `drawtext=text='${safeOverlay}':fontcolor=white:fontsize=38:box=1:boxcolor=0x0b0e14cc:boxborderw=14:x=(w-text_w)/2:y=110`;
-    if (useBlurPad) postFilters.push(txtFilter);
-    else filters.push(txtFilter);
+      .replace(/[\r\n]+/g, ' ')
+      .replace(/[{}]/g, '')
+      .slice(0, 72);
+    const durAss = (() => {
+      const total = Math.max(1, duration);
+      const h = Math.floor(total / 3600);
+      const m = Math.floor((total % 3600) / 60);
+      const s = Math.floor(total % 60);
+      const cs = Math.floor((total - Math.floor(total)) * 100);
+      return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+    })();
+    const assContent = [
+      '[Script Info]',
+      'ScriptType: v4.00+',
+      `PlayResX: ${targetW}`,
+      `PlayResY: ${targetH}`,
+      'WrapStyle: 0',
+      '',
+      '[V4+ Styles]',
+      'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+      'Style: HookBanner,DejaVu Sans,44,&H00FFFFFF,&H0000FFFF,&H000B0E14,&HCC0B0E14,-1,0,0,0,100,100,0,0,3,12,0,8,60,60,125,1',
+      '',
+      '[Events]',
+      'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+      `Dialogue: 0,0:00:00.00,${durAss},HookBanner,,0,0,0,,${cleanText}`,
+      '',
+    ].join('\n');
+    const tmpAss = path.join(os.tmpdir(), `aiclip_hook_${params.exportId}.ass`);
+    fs.writeFileSync(tmpAss, assContent, 'utf8');
+    tempSubFiles.push(tmpAss);
+    const assFilter = `subtitles='${escapeFilterPath(tmpAss)}'`;
+    if (useBlurPad) postFilters.push(assFilter);
+    else filters.push(assFilter);
   }
 
   const filename = `${params.exportId}_${params.aspectRatio.replace(':', 'x')}.mp4`;
   const outputPath = path.join(EXPORTS_DIR, filename);
 
-  // Zero platform watermark added; preserves original source content & audio
+  // Fast 1/4-resolution blur background so 1080x1920 rendering stays fast & low-RAM on Render Free tier
+  const blurW = Math.max(64, Math.round(targetW / 4 / 2) * 2);
+  const blurH = Math.max(64, Math.round(targetH / 4 / 2) * 2);
   const filterArgs: string[] = useBlurPad
     ? [
         '-filter_complex',
         `[0:v]split=2[bg][fg];` +
-          `[bg]scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH},boxblur=20:5[bgblur];` +
+          `[bg]scale=${blurW}:${blurH}:force_original_aspect_ratio=increase,crop=${blurW}:${blurH},boxblur=8:2,scale=${targetW}:${targetH}[bgblur];` +
           `[fg]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease[fgfit];` +
-          `[bgblur][fgfit]overlay=(W-w)/2:(H-h)/2` +
+          `[bgblur][fgfit]overlay=(W-w)/2:(H-h)/2,setsar=1` +
           (postFilters.length > 0 ? `,${postFilters.join(',')}` : ''),
       ]
-    : ['-vf', filters.join(',')];
+    : ['-vf', [...filters, 'setsar=1'].join(',')];
 
   const args = [
     '-y',
@@ -308,56 +347,102 @@ export async function renderClipWithFfmpeg(params: {
     'aac',
     '-b:a',
     '160k',
+    '-shortest',
     outputPath,
   ];
 
   try {
-    await execFileAsync(ENV.FFMPEG_PATH, args, { timeout: 180000 });
-  } catch (err) {
-    // Retry without subtitle/drawtext filters if libass/freetype unavailable in a minimal FFmpeg build
-    const fallbackArgs = [
-      '-y',
-      '-ss',
-      params.startSec.toFixed(2),
-      '-i',
-      params.inputVideoPath,
-      '-t',
-      duration.toFixed(2),
-      '-vf',
-      `scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH}`,
-      '-c:v',
-      'libx264',
-      '-preset',
-      'veryfast',
-      '-crf',
-      '23',
-      '-pix_fmt',
-      'yuv420p',
-      '-movflags',
-      '+faststart',
-      '-c:a',
-      'aac',
-      '-b:a',
-      '160k',
-      outputPath,
-    ];
     try {
-      await execFileAsync(ENV.FFMPEG_PATH, fallbackArgs, { timeout: 180000 });
-    } catch {
+      await execFileAsync(ENV.FFMPEG_PATH, args, { timeout: 180000 });
+    } catch (err) {
+      // Retry without subtitle/banner overlay using safe blur-pad framing so faces aren't cropped
+      const fallbackFilter = useBlurPad
+        ? [
+            '-filter_complex',
+            `[0:v]split=2[bg][fg];` +
+              `[bg]scale=${blurW}:${blurH}:force_original_aspect_ratio=increase,crop=${blurW}:${blurH},boxblur=8:2,scale=${targetW}:${targetH}[bgblur];` +
+              `[fg]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease[fgfit];` +
+              `[bgblur][fgfit]overlay=(W-w)/2:(H-h)/2,setsar=1`,
+          ]
+        : [
+            '-vf',
+            `scale=${targetW}:${targetH}:force_original_aspect_ratio=increase,crop=${targetW}:${targetH},setsar=1`,
+          ];
+      const fallbackArgs = [
+        '-y',
+        '-ss',
+        params.startSec.toFixed(2),
+        '-i',
+        params.inputVideoPath,
+        '-t',
+        duration.toFixed(2),
+        ...fallbackFilter,
+        '-c:v',
+        'libx264',
+        '-preset',
+        'veryfast',
+        '-crf',
+        '23',
+        '-pix_fmt',
+        'yuv420p',
+        '-movflags',
+        '+faststart',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '160k',
+        '-shortest',
+        outputPath,
+      ];
+      try {
+        await execFileAsync(ENV.FFMPEG_PATH, fallbackArgs, { timeout: 180000 });
+      } catch {
+        throw new Error(
+          `FFmpeg rendering failed: ${err instanceof Error ? err.message.slice(0, 260) : 'unknown error'}`
+        );
+      }
+    }
+
+    if (!fs.existsSync(outputPath)) {
+      throw new Error('FFmpeg finished without creating the output MP4 file.');
+    }
+    const stat = fs.statSync(outputPath);
+    if (stat.size < 1024) {
+      throw new Error('Generated MP4 file is empty or corrupted.');
+    }
+    // Validate playable MP4 metadata with ffprobe
+    let validated = false;
+    try {
+      const probed = await probeVideoFile(outputPath);
+      if (probed.durationSec <= 0 || probed.width <= 0 || probed.height <= 0) {
+        throw new Error('Generated MP4 failed ffprobe stream validation.');
+      }
+      validated = true;
+    } catch (probeErr) {
       throw new Error(
-        `FFmpeg rendering failed: ${err instanceof Error ? err.message.slice(0, 260) : 'unknown error'}`
+        probeErr instanceof Error ? probeErr.message : 'Generated MP4 failed ffprobe validation.'
       );
     }
-  }
 
-  const stat = fs.statSync(outputPath);
-  return {
-    outputPath,
-    filename,
-    width: targetW,
-    height: targetH,
-    fileSizeBytes: stat.size,
-    srtUrl,
-    vttUrl,
-  };
+    return {
+      outputPath,
+      filename,
+      width: targetW,
+      height: targetH,
+      fileSizeBytes: stat.size,
+      srtUrl,
+      vttUrl,
+      validated,
+    };
+  } finally {
+    for (const f of tempSubFiles) {
+      if (fs.existsSync(f)) {
+        try {
+          fs.unlinkSync(f);
+        } catch {
+          // ignore temp cleanup failure
+        }
+      }
+    }
+  }
 }

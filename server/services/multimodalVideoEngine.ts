@@ -29,6 +29,18 @@ export interface SilenceWindow {
   endSec: number;
 }
 
+export interface AudioClarityMetrics {
+  meanVolumeDb: number;
+  maxVolumeDb: number;
+  clarityScore: number; // 0-100 estimated audio quality
+  silenceRatio: number;
+}
+
+export interface FaceFramingHint {
+  centerXRatio: number; // 0..1 normalized horizontal face center
+  confidence: number;
+}
+
 function getFfmpegBin(): string {
   return ENV.FFMPEG_PATH || 'ffmpeg';
 }
@@ -58,6 +70,57 @@ export async function detectSilenceWindows(videoPath: string): Promise<SilenceWi
   } catch {
     return [];
   }
+}
+
+/**
+ * Estimates real audio clarity (0-100) from FFmpeg volumedetect + detected silence ratio.
+ */
+export async function analyzeAudioClarity(
+  videoPath: string,
+  durationSec: number,
+  silences: SilenceWindow[],
+  hasAudio: boolean
+): Promise<AudioClarityMetrics> {
+  if (!hasAudio) {
+    return { meanVolumeDb: -91, maxVolumeDb: -91, clarityScore: 15, silenceRatio: 1 };
+  }
+  const safeDur = Math.max(1, durationSec);
+  const silentSec = silences.reduce((sum, s) => sum + Math.max(0, s.endSec - s.startSec), 0);
+  const silenceRatio = Math.max(0, Math.min(1, silentSec / safeDur));
+
+  let meanVolumeDb = -20;
+  let maxVolumeDb = -3;
+  try {
+    const { stderr } = await execFileAsync(
+      getFfmpegBin(),
+      ['-i', videoPath, '-t', String(Math.min(600, Math.ceil(safeDur))), '-af', 'volumedetect', '-f', 'null', '-'],
+      { timeout: 45000, maxBuffer: 6 * 1024 * 1024 }
+    );
+    const meanMatch = String(stderr || '').match(/mean_volume:\s*(-?[0-9.]+)\s*dB/);
+    const maxMatch = String(stderr || '').match(/max_volume:\s*(-?[0-9.]+)\s*dB/);
+    if (meanMatch) meanVolumeDb = Number(meanMatch[1]);
+    if (maxMatch) maxVolumeDb = Number(maxMatch[1]);
+  } catch {
+    // keep conservative neutral defaults
+  }
+
+  let score = 78;
+  if (meanVolumeDb < -36) score -= 28;
+  else if (meanVolumeDb < -28) score -= 12;
+  else if (meanVolumeDb > -10) score -= 10; // potential clipping/loudness distortion
+  else if (meanVolumeDb >= -22 && meanVolumeDb <= -12) score += 10;
+
+  if (maxVolumeDb > -0.3) score -= 8; // clipping penalty
+  if (silenceRatio > 0.5) score -= 22;
+  else if (silenceRatio > 0.3) score -= 10;
+  else score += 6;
+
+  return {
+    meanVolumeDb: Number(meanVolumeDb.toFixed(1)),
+    maxVolumeDb: Number(maxVolumeDb.toFixed(1)),
+    clarityScore: Math.max(15, Math.min(98, Math.round(score))),
+    silenceRatio: Number(silenceRatio.toFixed(2)),
+  };
 }
 
 export async function detectScenesWithFfmpeg(
@@ -381,19 +444,28 @@ export async function analyzeKeyframesWithVision(params: {
 async function runOptionalPythonWorker(videoPath: string, language: string): Promise<{
   segments: TranscriptSegment[];
   scenes: SceneBoundary[];
+  faceHint?: FaceFramingHint;
 } | null> {
   if (process.env.PYTHON_WORKER_ENABLED !== '1') return null;
   const scriptPath = path.resolve(process.cwd(), 'worker', 'analyze_video.py');
   if (!fs.existsSync(scriptPath)) return null;
   try {
+    const model = (process.env.WHISPER_MODEL || 'small').trim() || 'small';
     const { stdout } = await execFileAsync(
       process.env.PYTHON_BIN || 'python3',
-      [scriptPath, '--input', videoPath, '--language', language || 'auto'],
-      { timeout: 180000, maxBuffer: 12 * 1024 * 1024 }
+      [scriptPath, '--input', videoPath, '--language', language || 'auto', '--model', model],
+      { timeout: 600000, maxBuffer: 24 * 1024 * 1024 }
     );
     const parsed = JSON.parse(stdout) as {
-      segments?: Array<{ start: number; end: number; text: string }>;
+      segments?: Array<{
+        start: number;
+        end: number;
+        text: string;
+        words?: Array<{ word: string; start: number; end: number }>;
+      }>;
       scenes?: Array<{ timeSec: number }>;
+      face_center_x_ratio?: number;
+      face_confidence?: number;
     };
     const segments: TranscriptSegment[] = (parsed.segments || [])
       .filter((s) => s?.text?.trim())
@@ -401,21 +473,67 @@ async function runOptionalPythonWorker(videoPath: string, language: string): Pro
         start: Number(Number(s.start || 0).toFixed(2)),
         end: Number(Number(s.end || s.start + 1).toFixed(2)),
         text: String(s.text).trim(),
+        words: Array.isArray(s.words)
+          ? s.words
+              .filter((w) => w && String(w.word || '').trim())
+              .map((w) => ({
+                word: String(w.word).trim(),
+                start: Number(Number(w.start || 0).toFixed(2)),
+                end: Number(Number(w.end || w.start + 0.1).toFixed(2)),
+              }))
+          : undefined,
       }));
     const scenes: SceneBoundary[] = (parsed.scenes || []).map((sc, i) => ({
       index: i,
       timeSec: Number(sc.timeSec || 0),
     }));
-    return { segments, scenes };
+    const faceHint: FaceFramingHint | undefined =
+      typeof parsed.face_center_x_ratio === 'number' && Number.isFinite(parsed.face_center_x_ratio)
+        ? {
+            centerXRatio: Math.max(0.15, Math.min(0.85, parsed.face_center_x_ratio)),
+            confidence: Number(parsed.face_confidence || 0.5),
+          }
+        : undefined;
+    return { segments, scenes, faceHint };
   } catch {
     return null;
   }
 }
 
+function mapWhisperLang(language: string): string | undefined {
+  const l = (language || '').toLowerCase();
+  if (l === 'hindi') return 'hi';
+  if (l === 'english') return 'en';
+  if (l === 'nepali') return 'ne';
+  return undefined; // auto / hinglish
+}
+
+function deduplicateOverlappingSegments(segments: TranscriptSegment[]): TranscriptSegment[] {
+  const sorted = [...segments].sort((a, b) => a.start - b.start || a.end - b.end);
+  const out: TranscriptSegment[] = [];
+  for (const seg of sorted) {
+    if (!seg.text.trim()) continue;
+    const prev = out[out.length - 1];
+    if (prev && seg.start < prev.end - 0.5) {
+      // Skip duplicate segment from chunk overlap window
+      const prevNorm = prev.text.toLowerCase().replace(/[^a-z0-9\u0900-\u097f]/g, '');
+      const curNorm = seg.text.toLowerCase().replace(/[^a-z0-9\u0900-\u097f]/g, '');
+      if (prevNorm === curNorm || (curNorm.length > 10 && prevNorm.includes(curNorm.slice(0, 14)))) {
+        continue;
+      }
+      if (seg.end <= prev.end + 0.5) continue;
+    }
+    out.push(seg);
+  }
+  return out;
+}
+
 /**
- * 100% Open-Source Speech-to-Text cascade (ZERO Gemini calls):
- * 1. Local Faster-Whisper + PySceneDetect Python worker (PYTHON_WORKER_ENABLED=1)
- * 2. Groq Whisper (whisper-large-v3-turbo open-weight model)
+ * 100% Open-Source Speech-to-Text cascade (ZERO mandatory paid APIs):
+ * Processes the ENTIRE video (not just the first 30s or 10 min) using overlapping
+ * 8-minute chunks (15s overlap) so long videos & podcasts preserve exact timestamps.
+ * 1. Local Faster-Whisper + PySceneDetect + OpenCV Python worker (PYTHON_WORKER_ENABLED=1)
+ * 2. Groq Whisper (whisper-large-v3-turbo open-weight model with word timestamps)
  * 3. Hugging Face Whisper (openai/whisper-large-v3-turbo open-weight model)
  */
 export async function extractAudioAndTranscribe(params: {
@@ -427,6 +545,7 @@ export async function extractAudioAndTranscribe(params: {
   segments: TranscriptSegment[];
   source: 'faster_whisper' | 'groq_whisper' | 'hf_whisper' | 'none';
   workerScenes?: SceneBoundary[];
+  faceHint?: FaceFramingHint;
   note?: string;
 }> {
   if (!params.hasAudio) {
@@ -437,120 +556,192 @@ export async function extractAudioAndTranscribe(params: {
     };
   }
 
-  // 1. Optional self-hosted Faster-Whisper + PySceneDetect Python worker
+  // 1. Optional self-hosted Faster-Whisper + PySceneDetect + OpenCV Python worker (full video)
   const pyOut = await runOptionalPythonWorker(params.videoPath, params.language);
   if (pyOut && pyOut.segments.length > 0) {
     return {
       segments: pyOut.segments,
       source: 'faster_whisper',
       workerScenes: pyOut.scenes.length > 0 ? pyOut.scenes : undefined,
+      faceHint: pyOut.faceHint,
     };
   }
 
-  const mp3Path = path.join(TEMP_DIR, `${newId('aud')}.mp3`);
-  const maxSec = Math.min(600, Math.ceil(params.durationSec || 600));
-  try {
-    await execFileAsync(
-      getFfmpegBin(),
-      ['-y', '-i', params.videoPath, '-t', String(maxSec), '-vn', '-ac', '1', '-ar', '16000', '-b:a', '32k', mp3Path],
-      { timeout: 60000 }
-    );
-    if (!fs.existsSync(mp3Path) || fs.statSync(mp3Path).size < 256) {
-      return { segments: [], source: 'none', note: 'Could not extract audio stream from video.' };
-    }
-
-    // 2. Groq Whisper (open-weight whisper-large-v3-turbo)
-    const groqCfg = getGroqConfig();
-    if (groqCfg.apiKey) {
-      try {
-        const audioBuf = fs.readFileSync(mp3Path);
-        const form = new FormData();
-        form.append('file', new Blob([audioBuf], { type: 'audio/mpeg' }), 'audio.mp3');
-        form.append('model', groqCfg.whisperModel || 'whisper-large-v3-turbo');
-        form.append('response_format', 'verbose_json');
-        form.append('timestamp_granularities[]', 'segment');
-        if (params.language === 'hindi') form.append('language', 'hi');
-        else if (params.language === 'english') form.append('language', 'en');
-
-        const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${groqCfg.apiKey}` },
-          body: form,
-          signal: AbortSignal.timeout(90000),
-        });
-        if (res.ok) {
-          const json = (await res.json()) as {
-            segments?: Array<{ start: number; end: number; text: string }>;
-          };
-          const segs = (json.segments || [])
-            .filter((s) => s.text?.trim())
-            .map((s) => ({
-              start: Number(Number(s.start || 0).toFixed(2)),
-              end: Number(Number(s.end || s.start + 2).toFixed(2)),
-              text: s.text.trim(),
-            }));
-          if (segs.length > 0) {
-            return { segments: segs, source: 'groq_whisper' };
-          }
-        }
-      } catch {
-        // Fall through to Hugging Face Whisper
-      }
-    }
-
-    // 3. Hugging Face Inference open-weight Whisper (openai/whisper-large-v3-turbo)
-    const hfToken = (process.env.HF_TOKEN || process.env.HUGGINGFACE_TOKEN || '').trim();
-    if (hfToken && fs.statSync(mp3Path).size <= 15 * 1024 * 1024) {
-      try {
-        const audioBuf = fs.readFileSync(mp3Path);
-        const res = await fetch(
-          'https://router.huggingface.co/hf-inference/models/openai/whisper-large-v3-turbo',
-          {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${hfToken}`,
-              'Content-Type': 'audio/mpeg',
-            },
-            body: new Uint8Array(audioBuf),
-            signal: AbortSignal.timeout(90000),
-          }
-        );
-        if (res.ok) {
-          const d = (await res.json()) as {
-            text?: string;
-            chunks?: Array<{ timestamp?: [number, number | null]; text?: string }>;
-          };
-          const segs: TranscriptSegment[] = Array.isArray(d.chunks)
-            ? d.chunks
-                .filter((c) => c?.text?.trim())
-                .map((c) => ({
-                  start: Number((c.timestamp?.[0] ?? 0).toFixed(2)),
-                  end: Number((c.timestamp?.[1] ?? (c.timestamp?.[0] ?? 0) + 4).toFixed(2)),
-                  text: String(c.text).trim(),
-                }))
-            : d.text?.trim()
-            ? [{ start: 0, end: Math.min(maxSec, params.durationSec), text: d.text.trim() }]
-            : [];
-          if (segs.length > 0) {
-            return { segments: segs, source: 'hf_whisper' };
-          }
-        }
-      } catch {
-        // Fall through to honest empty transcript note
-      }
-    }
-
+  const groqCfg = getGroqConfig();
+  const hfToken = (process.env.HF_TOKEN || process.env.HUGGINGFACE_TOKEN || '').trim();
+  if (!groqCfg.apiKey && !hfToken) {
     return {
       segments: [],
       source: 'none',
       note: 'Open-source Whisper is not enabled yet (set PYTHON_WORKER_ENABLED=1 with worker/requirements.txt, or add GROQ_API_KEY / HF_TOKEN for Whisper v3 Turbo). FFmpeg scene & local keyframe analysis ran.',
     };
+  }
+
+  // Split long videos/podcasts into overlapping 8-min chunks (15s overlap) so the ENTIRE video is transcribed
+  const totalDur = Math.max(1, params.durationSec || 60);
+  const chunkLen = 480;
+  const overlap = 15;
+  const maxTotalSec = Math.min(totalDur, 7200); // up to 2 hours safely
+  const chunks: Array<{ start: number; dur: number }> = [];
+  if (maxTotalSec <= chunkLen) {
+    chunks.push({ start: 0, dur: Math.ceil(maxTotalSec) });
+  } else {
+    let cursor = 0;
+    while (cursor < maxTotalSec) {
+      const dur = Math.min(chunkLen, maxTotalSec - cursor);
+      chunks.push({ start: cursor, dur: Math.ceil(dur) });
+      if (cursor + dur >= maxTotalSec) break;
+      cursor += chunkLen - overlap;
+    }
+  }
+
+  const langCode = mapWhisperLang(params.language);
+  const allGroqSegs: TranscriptSegment[] = [];
+  const allHfSegs: TranscriptSegment[] = [];
+  const tempAudioFiles: string[] = [];
+
+  try {
+    for (const ch of chunks) {
+      const mp3Path = path.join(TEMP_DIR, `${newId('aud')}.mp3`);
+      tempAudioFiles.push(mp3Path);
+      await execFileAsync(
+        getFfmpegBin(),
+        [
+          '-y',
+          '-ss',
+          ch.start.toFixed(2),
+          '-i',
+          params.videoPath,
+          '-t',
+          String(ch.dur),
+          '-vn',
+          '-ac',
+          '1',
+          '-ar',
+          '16000',
+          '-b:a',
+          '32k',
+          mp3Path,
+        ],
+        { timeout: 60000 }
+      );
+      if (!fs.existsSync(mp3Path) || fs.statSync(mp3Path).size < 256) continue;
+      const audioBuf = fs.readFileSync(mp3Path);
+
+      // 2. Groq Whisper (open-weight whisper-large-v3-turbo with word + segment timestamps)
+      let chunkDone = false;
+      if (groqCfg.apiKey) {
+        try {
+          const form = new FormData();
+          form.append('file', new Blob([audioBuf], { type: 'audio/mpeg' }), 'audio.mp3');
+          form.append('model', groqCfg.whisperModel || 'whisper-large-v3-turbo');
+          form.append('response_format', 'verbose_json');
+          form.append('timestamp_granularities[]', 'segment');
+          form.append('timestamp_granularities[]', 'word');
+          if (langCode) form.append('language', langCode);
+
+          const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${groqCfg.apiKey}` },
+            body: form,
+            signal: AbortSignal.timeout(90000),
+          });
+          if (res.ok) {
+            const json = (await res.json()) as {
+              segments?: Array<{ start: number; end: number; text: string }>;
+              words?: Array<{ word: string; start: number; end: number }>;
+            };
+            const chunkWords = (json.words || [])
+              .filter((w) => w?.word?.trim())
+              .map((w) => ({
+                word: w.word.trim(),
+                start: Number((ch.start + Number(w.start || 0)).toFixed(2)),
+                end: Number((ch.start + Number(w.end || w.start + 0.1)).toFixed(2)),
+              }));
+            const segs: TranscriptSegment[] = (json.segments || [])
+              .filter((s) => s.text?.trim())
+              .map((s) => {
+                const segStart = Number((ch.start + Number(s.start || 0)).toFixed(2));
+                const segEnd = Number((ch.start + Number(s.end || s.start + 2)).toFixed(2));
+                const segWords = chunkWords.filter((w) => w.end >= segStart && w.start <= segEnd);
+                return {
+                  start: segStart,
+                  end: segEnd,
+                  text: s.text.trim(),
+                  ...(segWords.length > 0 ? { words: segWords } : {}),
+                };
+              });
+            if (segs.length > 0) {
+              allGroqSegs.push(...segs);
+              chunkDone = true;
+            }
+          }
+        } catch {
+          // Fall through to Hugging Face Whisper for this chunk
+        }
+      }
+
+      // 3. Hugging Face Inference open-weight Whisper (openai/whisper-large-v3-turbo)
+      if (!chunkDone && hfToken && audioBuf.length <= 15 * 1024 * 1024) {
+        try {
+          const res = await fetch(
+            'https://router.huggingface.co/hf-inference/models/openai/whisper-large-v3-turbo',
+            {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${hfToken}`,
+                'Content-Type': 'audio/mpeg',
+              },
+              body: new Uint8Array(audioBuf),
+              signal: AbortSignal.timeout(90000),
+            }
+          );
+          if (res.ok) {
+            const d = (await res.json()) as {
+              text?: string;
+              chunks?: Array<{ timestamp?: [number, number | null]; text?: string }>;
+            };
+            const segs: TranscriptSegment[] = Array.isArray(d.chunks)
+              ? d.chunks
+                  .filter((c) => c?.text?.trim())
+                  .map((c) => ({
+                    start: Number((ch.start + (c.timestamp?.[0] ?? 0)).toFixed(2)),
+                    end: Number((ch.start + (c.timestamp?.[1] ?? (c.timestamp?.[0] ?? 0) + 4)).toFixed(2)),
+                    text: String(c.text).trim(),
+                  }))
+              : d.text?.trim()
+              ? [{ start: ch.start, end: Math.min(totalDur, ch.start + ch.dur), text: d.text.trim() }]
+              : [];
+            if (segs.length > 0) {
+              allHfSegs.push(...segs);
+            }
+          }
+        } catch {
+          // continue to next chunk
+        }
+      }
+    }
+
+    if (allGroqSegs.length > 0) {
+      return { segments: deduplicateOverlappingSegments(allGroqSegs), source: 'groq_whisper' };
+    }
+    if (allHfSegs.length > 0) {
+      return { segments: deduplicateOverlappingSegments(allHfSegs), source: 'hf_whisper' };
+    }
+
+    return {
+      segments: [],
+      source: 'none',
+      note: 'Open-source Whisper is not enabled yet (set PYTHON_WORKER_ENABLED=1 with worker/requirements.txt, or verify GROQ_API_KEY / HF_TOKEN for Whisper v3 Turbo). FFmpeg scene & local keyframe analysis ran.',
+    };
   } finally {
-    if (fs.existsSync(mp3Path)) {
-      try {
-        fs.unlinkSync(mp3Path);
-      } catch {
-        // ignore temp cleanup error
+    for (const f of tempAudioFiles) {
+      if (fs.existsSync(f)) {
+        try {
+          fs.unlinkSync(f);
+        } catch {
+          // ignore temp cleanup error
+        }
       }
     }
   }
